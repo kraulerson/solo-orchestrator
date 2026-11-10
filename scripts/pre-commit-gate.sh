@@ -10,6 +10,62 @@ set -euo pipefail
 #   - No output = allow
 #   - JSON with permissionDecision: "deny" = block
 
+# ── BL-370: early-exit fast path ─────────────────────────────────────
+# BL-370-FASTPATH. This hook is registered on `"matcher": "Bash"` with no
+# filter, so it runs on EVERY Bash tool call. Measured on the 72357274 tree, a
+# call no arm can concern (`ls -la`) cost 33 ms: fifteen `echo | grep` spawns
+# for classifiers that could not match (~22 ms), the SCRIPT_DIR resolution,
+# four library sources and the parse of this file. Everything below that can
+# deny, warn or write inspects nothing but the command text (and `.cwd`, only
+# once a commit or PR was classified), so a command holding NONE of the
+# substrings every arm's trigger needs cannot reach any arm, and is allowed
+# here for the price of bash start + `cat` + `jq`. Everything else falls
+# through UNCHANGED: same read, same body, same verdicts.
+#
+# THE PREDICATE IS SUBSTRING-ONLY AND DELIBERATELY OVER-INCLUSIVE. `git` as a
+# bare substring, not a word: `_is_git_commit` matches `echo digit commit`
+# (the `i` satisfies its `[^"']` anchor), so a word boundary here would be
+# narrower than the gate and allow what the gate denies. The four tokens are
+# what every arm's trigger text contains — `git` (commit, push --force, and
+# every sub-filter that runs after them), `gh` (pr create, repo create
+# --push), `process-checklist` (--reset), `SOIF_` (the four env-override
+# assignments). A `case` glob and not `grep`: no fork, no locale, and `*`
+# spans newlines so a heredoc commit is seen wherever the token sits.
+#
+# SYNC OBLIGATION — a new arm that inspects the command MUST add the token its
+# trigger needs to `# BL-370-FASTPATH-PREDICATE`, or it never runs for a
+# command without one. tests/test-bl370-gate-fast-path.sh derives every
+# command-inspecting site from this file and goes red when one's trigger
+# carries no token, and runs this gate against itself with the fence below
+# stripped over a corpus of commands; the fence is what it strips, so keep the
+# whole fast path — and nothing else — between the BEGIN and END markers.
+#
+# Only the argument-less PreToolUse invocation takes this path. `--help` and
+# `--terminal-mode` read no stdin and must not start to; any other flag set
+# reaches the body's own read, exactly as before. stdin can be read ONCE, so
+# the body's read is skipped when this one ran (`# BL-370-FASTPATH-READ-ONCE`).
+#
+# Extract the bash command from the JSON input. Claude Code passes (verified
+# against /anthropics/claude-code docs 2026-04-25):
+#   {"session_id": "...", "tool_name": "Bash", "tool_input": {"command": "..."}, ...}
+# Fall back to the legacy ".command" path so older test fixtures and any
+# manual JSON invocations continue to work. One reader for both call sites.
+_soif_read_tool_input() {   # BL-370-READ-INPUT
+  INPUT=$(cat)
+  COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // .command // empty' 2>/dev/null)
+}
+_bl370_read=0
+# BL-370-FASTPATH-BEGIN
+if [ $# -eq 0 ]; then
+  _soif_read_tool_input
+  _bl370_read=1
+  case "$COMMAND" in
+    *git*|*gh*|*process-checklist*|*SOIF_*) ;;   # BL-370-FASTPATH-PREDICATE — may concern an arm: fall through
+    *) exit 0 ;;   # BL-370-FASTPATH-ALLOW — no arm can match: allow, silently, as the body would
+  esac
+fi
+# BL-370-FASTPATH-END
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # BL-233 WP-B: the accumulation predicates, shared with check-phase-gate.sh so
 # this warning cannot drift from the gate it is warning about.
@@ -782,15 +838,12 @@ if [ "$TERMINAL_MODE" -eq 1 ]; then
   exit 0
 fi
 
-# Read the tool input from stdin
-INPUT=$(cat)
-
-# Extract the bash command from the JSON input.
-# Claude Code passes (verified against /anthropics/claude-code docs 2026-04-25):
-#   {"session_id": "...", "tool_name": "Bash", "tool_input": {"command": "..."}, ...}
-# Fall back to the legacy ".command" path so older test fixtures and any
-# manual JSON invocations continue to work.
-COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // .command // empty' 2>/dev/null)
+# Read the tool input from stdin — unless `# BL-370-FASTPATH` already did (the
+# argument-less hook call): stdin can be read once, and a second `cat` here
+# would read nothing, classify every command as empty and allow it.
+if [ "$_bl370_read" -eq 0 ]; then   # BL-370-FASTPATH-READ-ONCE
+  _soif_read_tool_input
+fi
 
 if [ -z "$COMMAND" ]; then
   exit 0
