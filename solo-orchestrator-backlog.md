@@ -28379,3 +28379,63 @@ the Currency System only. Two siblings keep it:
   would refuse with "is not a sha256". Inferred from the code, not run end to end.
 
 **Direction (not done here).** Strip one leading `\` at those hash sites the way `# BL-363-SHA-PLAIN` does.
+
+## BL-370: `pre-commit-gate.sh` runs its whole classifier chain on every Bash tool call, 33 ms each, when four substrings decide whether any arm can fire
+
+**Logged:** 2026-11-10
+**Category:** Performance (hook cost)
+**Severity:** Low — every Bash tool call in every generated project pays it; no call is decided wrongly
+**Status:** Open
+
+**What.** `scripts/pre-commit-gate.sh` is registered as a PreToolUse hook on `"matcher": "Bash"` with no filter
+(`scripts/lib/claude-settings.sh`), so it runs on every Bash tool call. The 1848-line script resolves `SCRIPT_DIR`,
+sources four libraries, parses to its end, reads stdin, extracts the command with `jq`, and then runs every classifier
+in turn — `_is_git_commit` eight times, `_is_gh_pr_create` three times, `_is_git_push_force` once, plus the three
+`SOIF_*` greps, the `process-checklist.sh --reset` grep and the `gh repo create --push` grep, each an `echo | grep`
+spawn — before reaching the `IS_COMMIT`/`IS_PR` exit for a command that was never going to concern it. Claude Code's
+hook `if` filter was considered and deferred: it holds one permission rule per handler, so scoping the gate means one
+handler per command shape plus a minimum Claude Code version and the `## BL-353:` hook-roster propagation path. That is
+step 2 below, not this entry's fix.
+
+**Measured** (this Mac, bash 3.2.57, a `python3` harness around `subprocess.run`, 20 runs after 3 warm-ups, medians;
+payload `{"tool_name":"Bash","tool_input":{"command":"ls -la"}}`, cwd a phase-2 scaffold): the 72357274 gate took
+**33.0 ms** for `ls -la` (min 32.1, max 40.6), **33.2 ms** for a 141-character `npm test … | tail -n 40` line, and
+**210.7 ms** for `git commit -m x` in a UAT-in-progress scaffold with `SKIP_LINT=1`. Where it goes: a bare `bash -c :`
+is 1.6 ms (the harness's own `/usr/bin/true` is 1.2); `bash` + `cat` of stdin 3.0; `jq -r` alone 1.9; `bash` + `cat`
++ `jq` together 5.1 — the floor any reader of this payload pays; the `SCRIPT_DIR` line (`cd "$(dirname …)" && pwd`)
++1.6; sourcing `lib/accumulation.sh`, `tdd-classify.sh`, `adoption-stamp.sh` and `guardrails.sh` +1.7; `bash -n` of
+the 1848 lines +2.0; one `echo | grep -qE` pipeline ~1.5, and the fifteen an `ls -la` goes through 22.8–27.8 ms
+(median 23.7). A counting shim first in PATH confirms 18 external spawns per `ls -la` call: 15 `grep`, 1 `jq`,
+1 `dirname`, 1 `cat`.
+
+**Fix (step 1, branch `fix/bl370-gate-fast-path`).** `# BL-370-FASTPATH`: before `SCRIPT_DIR` and before any
+`source`, when the hook is called with no arguments (the PreToolUse registration passes none; `--help` and
+`--terminal-mode` read no stdin and are left alone), read stdin and extract the command exactly as the body does
+(`_soif_read_tool_input`, `# BL-370-READ-INPUT`, now the one reader for both sites), and `exit 0` when the command
+text holds none of `git`, `gh`, `process-checklist`, `SOIF_` (`# BL-370-FASTPATH-PREDICATE`, a `case` glob: no fork,
+no locale, `*` spans newlines). The four tokens are what every arm's trigger text contains; the predicate is
+substring-only and over-inclusive on purpose — `_is_git_commit` matches `echo digit commit`, so a word boundary would
+allow what the gate denies. Everything else falls through to the unchanged body, which skips its own `cat` when the
+fast path already read stdin (`# BL-370-FASTPATH-READ-ONCE`). After: `ls -la` **5.1 ms** (min 4.9, max 5.6), the
+`npm test` line **5.0 ms**, `git commit -m x` **211.7 ms** (min 209.0, max 237.3 — unchanged within noise).
+`tests/test-bl370-gate-fast-path.sh` (unit lane): a differential over 58 commands and payload shapes against the gate
+with its fast-path fence stripped — and, once at this commit, against `git show 72357274:scripts/pre-commit-gate.sh`
+through `BL370_REFERENCE_GATE` — identical stdout, stderr, exit code and scaffold tree, every denying arm still
+denying; a grep-shim proof that the fast path fires for `ls -la` and not for `git commit`; and the SYNC pin, which
+derives every `$COMMAND`/`$INPUT` site from the gate's source (42 on this tree, 3 classifiers resolved from their
+bodies) and goes red when a site reachable for an arbitrary command carries no predicate token — proved on eight
+mutated copies, a top-level `docker push` arm among them. Mutants of the real gate: each token dropped (its arm's
+differential cases red), the predicate arm made unconditional (every arm case red), the allow arm neutered (the
+differential stays green by design; only the spawn proof goes red), the read-once guard removed (stdin read twice,
+every arm allowed, red everywhere), the `$#` guard widened (`--help` red). Nothing in the hook roster changes.
+
+**Step 2 — deferred.** Scope the hook with Claude Code's `if` filter so the process is not started at all: one
+handler per command shape — `Bash(git commit *)`, `Bash(git push *)`, `Bash(gh pr *)`, `Bash(gh repo *)`,
+`Bash(git merge *)`, `Bash(git revert *)`, `Bash(git cherry-pick *)`, the `SOIF_*` assignments and
+`process-checklist.sh` — each with `onFailure: "block"`. Blocked on (a) a ruling on a minimum Claude Code version of
+2.1.295 for generated projects, (b) measuring how an older build treats unknown handler fields (undocumented), and
+(c) `## BL-353:` hook-roster propagation to adopted and upgraded projects. Two things to carry into that design: a
+command matching two handlers (`git merge --no-commit x && git commit`) would run the gate twice, so the BL-171 ledger
+write needs a dedup check; and `if` inherits the permission-rule limits, so `git -C dir commit` and `git -c k=v commit`
+do not match `Bash(git commit *)` — the same hole `_is_git_commit` (BL-020) has today, and one the fast path's bare
+`git` substring does not share.
