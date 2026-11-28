@@ -28626,7 +28626,8 @@ no-argument run on this repository.
 **Severity:** High, fix-first (Karl, 2026-11-26) — on an organizational or sponsored-POC project a correct change
 cannot be committed without an operator exception recorded for a change that did nothing wrong; it is why run 4's
 pass line (one test-first iOS change committed through the installed checks, pushed, CI recorded) was not met
-**Status:** Open
+**Status:** Open — Fix bullets 1–3 shipped 2026-11-28 (PR #542, commit `c4b802e1`); bullet 4 (old baselines) awaits
+Karl's ruling
 
 **What.** `_bl072_is_test_file` in `scripts/lib/tdd-classify.sh` recognises a test by tree (`tests/`, `test/`,
 `__tests__/`, `spec/`) or by basename for Go, TypeScript/JavaScript, Python, Kotlin, Java, Groovy, Scala, Ruby, Rust
@@ -28676,6 +28677,40 @@ the hooks that would run.
 **Done when.** A fixture commit of `Sources/Foo.swift` + `AppTests/FooTests.swift` under a non-bypassable tier passes
 the BL-072 check with no attestation; the same fixture with the test file removed still blocks; Scout and the
 classifier agree on a mixed fixture tree; a mutation proof per new pattern.
+
+**Shipped (PR #542, commit `c4b802e1`).** `_bl072_is_test_file` gained a tree arm `*Tests/*` (`# BL-377-TESTS-TREE`:
+any path component ending in `Tests`, case-sensitive — Xcode `<Target>Tests/` and `<Target>UITests/`, SwiftPM
+`Tests/`, .NET `Foo.Tests/`; `Contests/`, `AppTestsSupport/`, `Testsuite/` and `TESTS/` stay implementation), one arm
+per Kotlin Multiplatform test source set (`# BL-377-KMP-COMMONTEST`, `# BL-377-KMP-ANDROIDUNITTEST`,
+`# BL-377-KMP-ANDROIDINSTRUMENTEDTEST`, `# BL-377-KMP-IOSTEST`) and the basename arm
+`*Tests.swift|*Test.swift|*Spec.swift` (`# BL-377-SWIFT-BASENAME`). Scout's `_scout_is_test_file` carries the same six
+lines: it stays a copy because design rule M5 forbids Scout sourcing a core lib (`scripts/lint-module-dependencies.sh`
+enforces it), and `tests/test-bl107-tdd-all-languages.sh` now pins the two bodies identical (whitespace-normalised)
+and feeds 47 paths through both. The suite also runs the Done-when fixture through
+`pre-commit-gate.sh --terminal-mode --tdd-only` (test-first passes; implementation-only still blocks with the run-4
+message), 21 pre-BL-377 shapes unchanged, one `mutate_drop` mutation per new marker, a mutation that replays the run-4
+false block, and a Scout-drift mutation. Red with both copies at the parent under the new suite: 11 passed, 12 failed;
+green 29/0; bl072 36/0, wp2 53/0, wp5b 57/0, run-lints 17/17. Adversarial review: minor_concerns, safe to push (see
+Residuals).
+
+**Residuals (recorded 2026-11-28).** (1) `*Spec.swift` and `*Test.swift` implementation files (`ColorSpec.swift`,
+`ABTest.swift`) classify as tests, so an implementation-only commit that includes one passes the check — the same
+class as `*Spec.kt`/`*Test.kt`; Karl decides whether `*Spec.swift` stays. (2) Non-source files under any test tree
+count as tests (`AppTests/README.md`), a pre-existing class the new arm widens. (3) Not covered by design: `jvmTest/`,
+`jsTest/`, `nativeTest/`, `desktopTest/` and AGP's `androidTest/`; a `src/*Test/*|*/src/*Test/*` arm (the
+two-alternative shape every tree arm here uses; a single `*/src/*Test/*` misses the single-module `src/commonTest/…`
+layout) would cover every Gradle test source set alongside the four named arms. (4) `scripts/check-changelog.sh`'s own
+test-file regex misses `FooTests.swift`, `*Tests/` trees and the four lower-case test trees, so a tests-only Swift
+commit counts as a source change for changelog freshness (WARN unless `SOIF_STRICT_CHANGELOG=true`); not a copy of
+this classifier, untouched. (5) Two harmless surviving mutants (`*Test.swift` → `*Test.swif*`; dropping the root-level
+`commonTest/*` alternative) and the suite header's "every pre-BL-377 basename convention" is one alternative per arm.
+(6) Fix bullet 4: `scripts/upgrade-project.sh` already copies `tdd-classify.sh` to upgraded projects, but a
+`test-debt.json` written with the old list keeps test files until re-baselined — options put to Karl: (A) run the
+existing `adopt-test-debt.sh --write --root <adoptee>` from the framework clone — it already exists, re-censuses
+through the current classifier, keeps an audit row (`action="rewritten"`) and `docs/adoption.md` already tells
+operators to run it, so A costs a pointer in the upgrade output, not a build; (B) an upgrade-path step that drops only
+the entries now classified as tests and prints each one; (C) lazy self-heal on touch. Recommended A now (it exists), B
+later only if upgrades should re-baseline unasked.
 
 ## BL-378: a commit-time block is printed after the project's whole test log, so the agent never sees why the commit was blocked
 
