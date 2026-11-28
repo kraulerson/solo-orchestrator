@@ -30,6 +30,17 @@
 # _bl072_is_test_file <path>
 # Returns 0 (true) if <path> is a test file — anything under a tests/ tree or
 # matching a per-language test-file naming convention. Returns 1 otherwise.
+#
+# BL-377: the four lower-case trees missed every Swift layout — Xcode's
+# `<Target>Tests/` and `<Target>UITests/`, SwiftPM's `Tests/<Target>Tests/` —
+# and there was no Swift basename at all, so a test-first Swift commit was
+# hard-blocked on the non-bypassable tier (dogfood run 4). One tree arm,
+# `*Tests/*`, covers all three plus .NET's `Foo.Tests/`: any path component
+# ending in `Tests`, case-sensitive, so `Contests/` and `AppTestsSupport/`
+# stay implementation. Kotlin Multiplatform's per-target test source sets are
+# named one arm each. SYNC SIBLING: scripts/lib/scout/scout-testsbaseline.sh
+# carries a verbatim copy of this function (M5 forbids Scout sourcing a core
+# lib); tests/test-bl107-tdd-all-languages.sh pins the two bodies identical.
 _bl072_is_test_file() {
   local p="$1" base
   base="${p##*/}"
@@ -38,6 +49,11 @@ _bl072_is_test_file() {
     test/*|*/test/*)           return 0 ;;
     __tests__/*|*/__tests__/*) return 0 ;;
     spec/*|*/spec/*)           return 0 ;;
+    *Tests/*)                  return 0 ;;   # BL-377-TESTS-TREE: Xcode <Target>Tests/ + <Target>UITests/, SwiftPM Tests/, .NET Foo.Tests/
+    commonTest/*|*/commonTest/*)                           return 0 ;;   # BL-377-KMP-COMMONTEST
+    androidUnitTest/*|*/androidUnitTest/*)                 return 0 ;;   # BL-377-KMP-ANDROIDUNITTEST
+    androidInstrumentedTest/*|*/androidInstrumentedTest/*) return 0 ;;   # BL-377-KMP-ANDROIDINSTRUMENTEDTEST
+    iosTest/*|*/iosTest/*)                                 return 0 ;;   # BL-377-KMP-IOSTEST
   esac
   case "$base" in
     *_test.go)                                 return 0 ;;
@@ -46,6 +62,7 @@ _bl072_is_test_file() {
     test_*.py|*_test.py)                        return 0 ;;
     *Test.kt|*Test.java|*Tests.kt|*Tests.java) return 0 ;;
     *Spec.kt|*Spec.groovy|*Spec.scala)         return 0 ;;
+    *Tests.swift|*Test.swift|*Spec.swift)      return 0 ;;   # BL-377-SWIFT-BASENAME: XCTest / Quick conventions
     *_test.rb|*_spec.rb)                        return 0 ;;
     *_test.rs)                                  return 0 ;;
     *_test.sh|*-test.sh|test-*.sh)             return 0 ;;

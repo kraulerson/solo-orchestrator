@@ -39,6 +39,12 @@
 # test-file predicate. Path-only, deliberately: a content-aware rule could not
 # be applied identically by the original's two callers, and the copy keeps the
 # property so the two stay comparable.
+#
+# BL-377: when the original gained its Swift and Kotlin Multiplatform arms
+# this copy did not, and nothing noticed — so now
+# tests/test-bl107-tdd-all-languages.sh pins this body identical to the
+# original modulo whitespace AND feeds one fixture list through both. An arm
+# added to one and not the other fails there. Change the two together.
 _scout_is_test_file() {
   local p="$1" base
   base="${p##*/}"
@@ -47,6 +53,11 @@ _scout_is_test_file() {
     test/*|*/test/*)           return 0 ;;
     __tests__/*|*/__tests__/*) return 0 ;;
     spec/*|*/spec/*)           return 0 ;;
+    *Tests/*)                  return 0 ;;   # BL-377-TESTS-TREE: Xcode <Target>Tests/ + <Target>UITests/, SwiftPM Tests/, .NET Foo.Tests/
+    commonTest/*|*/commonTest/*)                           return 0 ;;   # BL-377-KMP-COMMONTEST
+    androidUnitTest/*|*/androidUnitTest/*)                 return 0 ;;   # BL-377-KMP-ANDROIDUNITTEST
+    androidInstrumentedTest/*|*/androidInstrumentedTest/*) return 0 ;;   # BL-377-KMP-ANDROIDINSTRUMENTEDTEST
+    iosTest/*|*/iosTest/*)                                 return 0 ;;   # BL-377-KMP-IOSTEST
   esac
   case "$base" in
     *_test.go)                                            return 0 ;;
@@ -55,6 +66,7 @@ _scout_is_test_file() {
     test_*.py|*_test.py)                                  return 0 ;;
     *Test.kt|*Test.java|*Tests.kt|*Tests.java)            return 0 ;;
     *Spec.kt|*Spec.groovy|*Spec.scala)                    return 0 ;;
+    *Tests.swift|*Test.swift|*Spec.swift)                 return 0 ;;   # BL-377-SWIFT-BASENAME: XCTest / Quick conventions
     *_test.rb|*_spec.rb)                                  return 0 ;;
     *_test.rs)                                            return 0 ;;
     *_test.sh|*-test.sh|test-*.sh)                        return 0 ;;
@@ -260,7 +272,7 @@ scout_testsbaseline_parity() {
   case "$1" in
     carried)
       cat <<'CARRIED'
-The path-only test-file predicate: the tests/, test/, __tests__/ and spec/ trees, plus the per-language naming conventions (*_test.go, *.test.ts, *.spec.js, test_*.py, *Test.java, *_spec.rb, *_test.rs, test-*.sh).
+The path-only test-file predicate: the tests/, test/, __tests__/ and spec/ trees, any path component ending in Tests (Xcode <Target>Tests/ and <Target>UITests/, SwiftPM Tests/), the Kotlin Multiplatform commonTest/, androidUnitTest/, androidInstrumentedTest/ and iosTest/ source sets, plus the per-language naming conventions (*_test.go, *.test.ts, *.spec.js, test_*.py, *Test.java, *Tests.swift, *_spec.rb, *_test.rs, test-*.sh).
 The implementation-file exclusions: docs/, .github/, .claude/, Reports/, templates/, scripts/lint-*.sh, every *.md anywhere, and generated lockfiles.
 The BL-107 Rust inline-test attribute family, so a file whose only tests are #[cfg(test)] blocks is not reported as untested.
 CARRIED
