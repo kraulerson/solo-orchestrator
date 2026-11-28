@@ -29143,12 +29143,22 @@ own observations are marked as such.
   refuses it), mentions `dispositions` twice, `finish` once and `act4` not at all. Scout accepts `--json`
   (`MODE="json"`) but its usage text names only `--markdown`; JSON is the default, so the flag is harmless and
   undocumented.
+- Nothing says up front that adoption writes and commits its state under `.claude/`, so a repository whose ignore
+  rules exclude `.claude/` wholesale — a common convention — cannot adopt until the rule is narrowed to the
+  machine-local files the framework itself ignores. `README.md` and the "What you need" section of `docs/adoption.md`
+  name `.claude/` as the state directory and in the repository-shape conditions, but say nothing about ignore rules,
+  nor that adoption commits its state there; § 3 and § 5 cover the over-match case (and where a rule can live), always
+  with `lib/` as the example, and `docs/scout.md` repeats it. In the run Scout predicted the stop correctly and the way
+  forward taken was changing the rule. Unlike the bullets above, this is a statement that is missing, not one that is
+  wrong (finding 6; Karl's ruling 2026-11-28: filed here rather than as its own entry).
 
 **Direction.** Correct each statement; add one opening line to adoption ("This is adoption. It is reading the Scout
 report at <path>, made <time>, of commit <sha>."); say in § 6 that the first session must be interactive so the trust
-dialog can be accepted; refresh the quoted `--help` block from `usage()` and add `--act4` to `usage()`.
+dialog can be accepted; refresh the quoted `--help` block from `usage()` and add `--act4` to `usage()`; add one
+sentence to the repository-shape paragraphs of "What you need" (your ignore rules must not exclude `.claude/`, because
+adoption commits its state there). The README stays a pointer to that section, as its own one-list sentence requires.
 
-**Evidence.** Findings 23 and 28 and unclear steps U1, U10 and U13 of the run record, in the untracked
+**Evidence.** Findings 6, 23 and 28 and unclear steps U1, U10 and U13 of the run record, in the untracked
 `Reports/2026-11-26-dogfood-run4-ios/`; every doc and code read above is reproducible at `bd6ed452`.
 
 **Done when.** Each bullet is either corrected or shown wrong.
