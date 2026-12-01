@@ -2221,9 +2221,12 @@ fi
 # which declares no Qdrant at all, must go back to being hard-blocked by one
 # corrupt byte of scratch. This is the denial-of-service the arm was scoped to
 # prevent, so it needs its own mutant rather than riding on A9's.
+# The path is `$_ledger` since `## BL-356:` (`# BL-356-LEDGER-ROOT-ACCUM`, the
+# line above the marked one); this find string must match the shipped line
+# byte for byte or _mk_mutant_repo reports "mutation did not apply".
 if _mk_mutant_repo "M15" "scripts/lib/accumulation.sh" "# BL-233-WPB-LEDGER-EPHEMERAL" \
-      'if [ -f ".claude/tool-usage.json" ] && _accum_json_ok ".claude/tool-usage.json"; then   # BL-233-WPB-LEDGER-EPHEMERAL' \
-      'if [ -f ".claude/tool-usage.json" ]; then _accum_json_ok ".claude/tool-usage.json" || _unreadable=1   # BL-233-WPB-LEDGER-EPHEMERAL'; then
+      'if [ -f "$_ledger" ] && _accum_json_ok "$_ledger"; then   # BL-233-WPB-LEDGER-EPHEMERAL' \
+      'if [ -f "$_ledger" ]; then _accum_json_ok "$_ledger" || _unreadable=1   # BL-233-WPB-LEDGER-EPHEMERAL'; then
   M15F="$(newtmp)"; mk_proj "$M15F" 3; source_commit "$M15F"
   printf '%s' '{' > "$M15F/.claude/tool-usage.json"
   _run "$M15F" --gate phase_2_to_3; m15_clean=$GISSUES

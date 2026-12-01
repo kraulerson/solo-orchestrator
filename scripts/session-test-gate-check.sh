@@ -92,7 +92,13 @@ fi
 # be written, so a startup removes the one that is there: an inherited ledger's
 # `true` flags would otherwise let the first Write through (BL-236). The gate
 # then reports the ledger absent and points at verify-install.
-TOOL_USAGE=".claude/tool-usage.json"
+# `## BL-356:` the session's ledger, named from the session's root: a resume,
+# compact or clear fires with the working directory wherever Claude is — a
+# worktree, a subdirectory — and this hook reset or merged a ledger THERE while
+# the session's own, at the root, kept the last session's flags. Unset, the path
+# is the cwd-relative one it always was. Same spelling as its siblings (grep
+# BL-356-LEDGER-ROOT).
+TOOL_USAGE="${CLAUDE_PROJECT_DIR:+$CLAUDE_PROJECT_DIR/}.claude/tool-usage.json"   # BL-356-LEDGER-ROOT-SESSION
 LW_READY=0
 LW_MERGE_NOTE=""
 # Loaded through a trial in a subshell, as track-tool-usage.sh does, keyed on
@@ -180,7 +186,9 @@ _add_scan() {
 
 if [ "$LW_READY" = "1" ] && command -v jq &>/dev/null; then
   SESSION_ID=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  mkdir -p .claude
+  # The ledger's OWN directory (`## BL-356:`): `.claude` here made a stray
+  # scripts/.claude/ whenever the working directory was a subdirectory.
+  mkdir -p "${TOOL_USAGE%/*}"   # BL-356-LEDGER-DIR-SESSION
 
   # `## BL-335:` THE OPERATOR'S EXTRA MCP REQUIREMENTS SURVIVE EVERY REWRITE.
   # mcp_requirements.additional_required is the list the MCP SERVER NOTICE below
@@ -310,7 +318,7 @@ elif [ "$SESSION_SOURCE" = "startup" ]; then
   # and nothing here can write it back, so its text is kept to be named after.
   if [ "$LW_READY" = "1" ]; then ADD_WHY="jq is not installed, so the file was removed"; else ADD_WHY="the ledger writer cannot be loaded, so the file was removed"; fi   # BL-335-WHY
   _add_snap "$TOOL_USAGE" "$ADD_WHY"   # BL-335-NOJQ
-  rm -f .claude/tool-usage.json   # BL-314-NOLIB-RESET
+  rm -f "$TOOL_USAGE"   # BL-314-NOLIB-RESET
 fi
 # `## BL-335:` only now, with every reset above done, is the snapshot scanned.
 _add_scan   # BL-335-SCAN

@@ -2220,6 +2220,12 @@ run_child_suite "tests/test-session-test-gate-check-merge.sh" \
 run_child_suite "tests/test-bl335-additional-required-carry.sh" \
   "tests/test-bl335-additional-required-carry.sh: additional_required carried across SessionStart, never pre-satisfied" \
   "BL-335 additional_required carry tests FAILED (run tests/test-bl335-additional-required-carry.sh for details)"
+# BL-356: the MCP session ledger is resolved from $CLAUDE_PROJECT_DIR in every
+# reader and writer, so a linked worktree or a subdirectory reads the session's
+# ledger, not its own; unset, the working directory as before.
+run_child_suite "tests/test-bl356-ledger-project-dir.sh" \
+  "tests/test-bl356-ledger-project-dir.sh: the session ledger is the root's from a worktree and a subdirectory; cwd fallback unchanged" \
+  "BL-356 ledger-root tests FAILED (run tests/test-bl356-ledger-project-dir.sh for details)"
 
 # ----------------------------------------------------------------
 # Process-checklist / pending-approval / poc-modes (BL-035 C)
