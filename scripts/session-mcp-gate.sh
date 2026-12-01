@@ -68,7 +68,7 @@ set -uo pipefail
 # linked worktree (EnterWorktree) or a subdirectory (cd); $CLAUDE_PROJECT_DIR
 # stays at the root the session started in (code.claude.com/docs/en/hooks).
 # Named from the working directory, a worktree got a DIFFERENT ledger: none, so
-# every Write and Edit was refused although the session's calls were recorded —
+# every Write and Edit was blocked although the session's calls were recorded —
 # or a stale one no session start ever reset, which passed this check with no
 # MCP call made (`## BL-236:`'s class, through the working directory). Unset or
 # empty (a direct run, a test, the phase gate outside a hook) the path is the

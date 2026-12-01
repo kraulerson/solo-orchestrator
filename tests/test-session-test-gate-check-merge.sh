@@ -11,6 +11,10 @@
 # 'source' field with values "startup" | "resume" | "compact" | "clear".
 # Fresh init only on startup; merge on the other three.
 set -uo pipefail
+# `## BL-356:` the hook resolves the ledger from CLAUDE_PROJECT_DIR; this suite
+# drives it directly against a fixture-local ledger, so it must not inherit the
+# variable from the Claude Code shell that runs it.
+unset CLAUDE_PROJECT_DIR
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"

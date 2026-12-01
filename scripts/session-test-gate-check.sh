@@ -52,9 +52,20 @@ if command -v jq &>/dev/null; then
   # owner is helpers-core.sh's soif_claude_config_dir / soif_claude_json_path,
   # and this line is their sync sibling.
   if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then _cc_set="$CLAUDE_CONFIG_DIR/settings.json"; _cc_json="$CLAUDE_CONFIG_DIR/.claude.json"; else _cc_set="$HOME/.claude/settings.json"; _cc_json="$HOME/.claude.json"; fi   # BL-311-GATE-CONFIG
+  # `## BL-356:` THE PROJECT FILES ARE THE SESSION'S TOO, read from the same root
+  # as the ledger. Claude Code reads the shared .claude/settings.json from the
+  # session's primary working directory and settings.local.json from the
+  # repository root — the root $CLAUDE_PROJECT_DIR names — while this hook's
+  # working directory follows Claude into a worktree or a subdirectory. This
+  # loop's product is the LEDGER's content (`# BL-335-MERGE`,
+  # `# BL-314-SESSION-PUT`): read from the working directory, a compact inside a
+  # worktree found no project settings there, derived qdrant_required:false and
+  # wrote it into the session's ledger, and the MCP check at the root then
+  # allowed a Write with no qdrant call. The user files above are unchanged.
+  # Unset, the two paths are the cwd-relative ones they always were.
   # Collect all configured MCP server names from all settings scopes
   ALL_MCP_SERVERS=""
-  for settings_file in "$_cc_set" "$_cc_json" ".claude/settings.json" ".claude/settings.local.json"; do
+  for settings_file in "$_cc_set" "$_cc_json" "${CLAUDE_PROJECT_DIR:+$CLAUDE_PROJECT_DIR/}.claude/settings.json" "${CLAUDE_PROJECT_DIR:+$CLAUDE_PROJECT_DIR/}.claude/settings.local.json"; do   # BL-356-LEDGER-ROOT-DERIVE
     if [ -f "$settings_file" ]; then
       SERVERS=$(jq -r '.mcpServers // {} | keys[]' "$settings_file" 2>/dev/null || true)
       if [ -n "$SERVERS" ]; then

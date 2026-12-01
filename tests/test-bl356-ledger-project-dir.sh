@@ -618,6 +618,66 @@ else
 fi
 
 echo ""
+echo "=== G — session-test-gate-check.sh derives the requirements from the SESSION's project settings ==="
+
+# The requirement flags this hook writes into the ledger (`# BL-335-MERGE` on a
+# resume/compact/clear, `# BL-314-SESSION-PUT` on a startup) are derived from
+# the user files AND the project's .claude/settings*.json. Claude Code reads the
+# shared .claude/settings.json from the session's primary working directory and
+# settings.local.json from the repository root — the root $CLAUDE_PROJECT_DIR
+# names. Read from the hook's working directory instead, a compact fired inside
+# a worktree found no project settings there, derived qdrant_required:false and
+# — once the ledger itself was the root's — wrote that into the SESSION's
+# ledger, so the MCP check at the root then allowed a Write with no qdrant call.
+# Before the ledger moved, the same wrong derivation landed in the worktree's
+# ledger only. This is the fail-open the adversarial review of the first BL-356
+# commit found (`# BL-356-LEDGER-ROOT-DERIVE`).
+QDRANT_ONLY='{"mcpServers":{"qdrant":{"command":"uvx","args":["mcp-server-qdrant"]}}}'
+BOTH_SERVERS='{"mcpServers":{"qdrant":{"command":"uvx","args":["mcp-server-qdrant"]},"context7":{"command":"npx","args":["-y","@upstash/context7-mcp"]}}}'
+
+# G1 — Qdrant declared ONLY in ROOT/.claude/settings.local.json (what init.sh
+# writes; untracked, so the worktree has no copy), HOME empty. A compact from
+# the worktree must leave the root ledger's qdrant_required true, and the check
+# at the root with no qdrant call must still deny.
+G1="$(newtmp)/r"
+if ! mk_root "$G1" || ! add_wt "$G1"; then
+  fail_ "G1" "fixture setup failed"
+else
+  printf '%s\n' "$QDRANT_ONLY" > "$G1/.claude/settings.local.json"
+  put_ledger "$G1" "$(ledger_unsatisfied)"
+  run_in "$G1/.claude/worktrees/x" "$SESSION" "$(ev_session compact)" HOME="$G1/home" CLAUDE_PROJECT_DIR="$G1"
+  g1_req=$(jqr "$G1" '.mcp_requirements.qdrant_required')
+  run_in "$G1" "$GATE" "$EV_WRITE" HOME="$G1/home" CLAUDE_PROJECT_DIR="$G1"
+  g1_dec=$(decision_of "$OUT"); g1_strays=$(n_strays "$G1")
+  if [ "$g1_req" = "true" ] && [ "$g1_dec" = "deny" ] && reason_of "$OUT" | grep -q 'qdrant-find has not returned successfully' && [ "$g1_strays" -eq 0 ]; then
+    pass "G1: a compact from the worktree derives the requirements from ROOT/.claude/settings.local.json — the root ledger keeps qdrant_required=true and the check at the root still DENIES with no qdrant call"
+  else
+    fail_ "G1" "root qdrant_required=$g1_req (want true) decision=$g1_dec (want deny) strays=$g1_strays (want 0) rc=$RC"
+  fi
+fi
+
+# G2 — the subdirectory: both servers declared in a TRACKED
+# ROOT/.claude/settings.json; a compact from ROOT/scripts must keep both
+# requirements true and create no scripts/.claude/.
+G2="$(newtmp)/r"
+if ! mk_root "$G2"; then
+  fail_ "G2" "fixture setup failed"
+else
+  printf '%s\n' "$BOTH_SERVERS" > "$G2/.claude/settings.json"
+  ( cd "$G2" && unset GITHUB_BASE_REF && git add .claude/settings.json >/dev/null 2>&1 && git commit -qm "chore: servers" >/dev/null 2>&1 )
+  put_ledger "$G2" "$(ledger_unsatisfied)"
+  run_in "$G2/scripts" "$SESSION" "$(ev_session compact)" HOME="$G2/home" CLAUDE_PROJECT_DIR="$G2"
+  g2_q=$(jqr "$G2" '.mcp_requirements.qdrant_required'); g2_c=$(jqr "$G2" '.mcp_requirements.context7_required')
+  run_in "$G2" "$GATE" "$EV_WRITE" HOME="$G2/home" CLAUDE_PROJECT_DIR="$G2"
+  g2_dec=$(decision_of "$OUT")
+  if [ "$g2_q" = "true" ] && [ "$g2_c" = "true" ] && [ "$g2_dec" = "deny" ] && [ ! -e "$G2/scripts/.claude" ]; then
+    pass "G2: a compact from a subdirectory derives both requirements from the tracked ROOT/.claude/settings.json (qdrant_required=true, context7_required=true) and the check at the root still denies; no scripts/.claude/"
+  else
+    fail_ "G2" "root qdrant_required=$g2_q context7_required=$g2_c (want true/true) decision=$g2_dec (want deny) scripts/.claude exists=$([ -e "$G2/scripts/.claude" ] && echo yes || echo no) rc=$RC"
+  fi
+fi
+
+echo ""
 echo "=== M — mutation proofs (each: one site, two lines changed, bash -n, fresh fixture) ==="
 
 # mk_tree — a private copy of scripts/ (tests/ and .github/ linked beside it,
@@ -840,6 +900,31 @@ else
     pass "M10: restoring 'mkdir -p .claude' in the SessionStart hook creates the stray scripts/.claude/ from a subdirectory again — sites=$1 changed=$2 parses=$3"
   else
     fail_ "M10" "sites=$1 (want 1) changed=$2 (want 2) parses=$3 (want 1) scripts/.claude exists=$([ -d "$M10/scripts/.claude" ] && echo yes || echo no) (want yes)"
+  fi
+fi
+
+# M11 — the derivation loop back to the cwd literals: G1's compact from the
+# worktree writes qdrant_required:false into the ROOT ledger and the check at
+# the root allows with no qdrant call — the fail-open the review found,
+# restored on demand.
+M11="$(newtmp)/r"; M11T=$(mk_tree)
+if ! mk_root "$M11" || ! add_wt "$M11" || [ -z "$M11T" ]; then
+  fail_ "M11" "fixture setup failed"
+else
+  m11_meta=$(mutate "$M11T/scripts/session-test-gate-check.sh" \
+    'for settings_file in "$_cc_set" "$_cc_json" "${CLAUDE_PROJECT_DIR:+$CLAUDE_PROJECT_DIR/}.claude/settings.json" "${CLAUDE_PROJECT_DIR:+$CLAUDE_PROJECT_DIR/}.claude/settings.local.json"; do   # BL-356-LEDGER-ROOT-DERIVE' \
+    'for settings_file in "$_cc_set" "$_cc_json" ".claude/settings.json" ".claude/settings.local.json"; do   # BL-356-LEDGER-ROOT-DERIVE')
+  set -- $m11_meta
+  printf '%s\n' "$QDRANT_ONLY" > "$M11/.claude/settings.local.json"
+  put_ledger "$M11" "$(ledger_unsatisfied)"
+  run_in "$M11/.claude/worktrees/x" "$M11T/scripts/session-test-gate-check.sh" "$(ev_session compact)" HOME="$M11/home" CLAUDE_PROJECT_DIR="$M11"
+  m11_req=$(jqr "$M11" '.mcp_requirements.qdrant_required')
+  run_in "$M11" "$GATE" "$EV_WRITE" HOME="$M11/home" CLAUDE_PROJECT_DIR="$M11"
+  m11_dec=$(decision_of "$OUT")
+  if meta_ok "$1" "$2" "$3" && [ "$m11_req" = "false" ] && [ "$m11_dec" = "allow" ]; then
+    pass "M11: restoring the cwd literals in the derivation loop writes qdrant_required=false into the ROOT ledger from a worktree compact and the check at the root ALLOWS with no qdrant call — sites=$1 changed=$2 parses=$3"
+  else
+    fail_ "M11" "sites=$1 (want 1) changed=$2 (want 2) parses=$3 (want 1) root qdrant_required=$m11_req (want false) decision=$m11_dec (want allow)"
   fi
 fi
 
