@@ -758,19 +758,52 @@ fi
 # from a copy of the tree and the same probe must then name
 # scripts/upgrade-project.sh as core.
 #
+# THE WAIVER IS NOT A BLANK CHEQUE. The lint's T2 allow takes ANY reason, so a
+# marked `. "$SCRIPT_DIR/lib/adopt/adopt-test-debt.sh"` passes the lint; here it
+# must still count. A marked line is waived only when its CODE PART — the text
+# before the `#` that opens the marker comment — carries none of the
+# executable-reference shapes below. Prose in a string (the print_warn note)
+# carries none of them; a source, a dot-source, a bash invocation or an exec of
+# the module does, and fails closed (F2c). The list is deliberately short and
+# lives in this one place; `_f2_code_is_exec` is the only reader.
+F2_EXEC_TOKENS=('source ' '. "' '. $' 'bash "' 'bash $' 'exec ')
+_f2_code_is_exec() {
+  local code="$1" tok=""
+  # One line, so the mutation proof can excise the whole check by its marker
+  # and leave a function that still parses (and then waives everything).
+  for tok in "${F2_EXEC_TOKENS[@]}"; do case "$code" in *"$tok"*) return 0 ;; esac; done   # BF-F2-EXEC-DENYLIST
+  return 1
+}
+
+# _f2_file_names_module FILE — 0 when FILE names the module on a line that
+# COUNTS: an unmarked line, or a marked line whose code part is an executable
+# reference. Reads the file itself, line by line: no grep in a pipe, so no
+# SIGPIPE-under-pipefail can drop a file from the hits in silence.
+_f2_file_names_module() {
+  local file="$1" line="" code=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in *adopt-test-debt*) ;; *) continue ;; esac
+    case "$line" in
+      *'# lint-module-dependencies: allow '*)
+        code="${line%%"# lint-module-dependencies: allow "*}"
+        _f2_code_is_exec "$code" && return 0
+        ;;
+      *) return 0 ;;
+    esac
+  done < "$file"
+  return 1
+}
+
 # _f2_core_naming ROOT — echoes "core total modrows[ names…]" for the tree at
-# ROOT (init.sh + scripts/), so F2 and F2b run ONE probe against two roots.
+# ROOT (init.sh + scripts/), so F2, F2b and F2c run ONE probe against their
+# roots.
 _f2_core_naming() {
   local root="$1" hits="$TOPTMP/f2-hits-$$-$RANDOM" mods="$TOPTMP/f2-mods-$$-$RANDOM"
-  local f="" rel="" mp="" is_module=0 core=0 total=0 modrows=0 names="" n=0
-  # `grep -c`, not `grep -q`: -q exits on its first match, the upstream grep can
-  # take SIGPIPE on a file longer than the pipe buffer, and under pipefail the
-  # pipeline then reads as failed and the file silently drops out of the hits.
+  local f="" rel="" mp="" is_module=0 core=0 total=0 modrows=0 names=""
   grep -rl 'adopt-test-debt' "$root/init.sh" "$root/scripts" 2>/dev/null \
     | while IFS= read -r f; do
         [ -n "$f" ] || continue
-        n=$(grep -v -F -- '# lint-module-dependencies: allow ' "$f" | grep -c 'adopt-test-debt'); n=$(_num "$n")
-        [ "$n" -gt 0 ] && printf '%s\n' "$f"
+        _f2_file_names_module "$f" && printf '%s\n' "$f"
       done > "$hits"
   sed -n '/MODULE-DEPS-MANIFEST-BEGIN/,/MODULE-DEPS-MANIFEST-END/p' "$root/scripts/lint-module-dependencies.sh" \
     | grep -o '"adopt|[^"]*"' | sed 's/^"adopt|//; s/"$//' > "$mods"
@@ -824,12 +857,42 @@ else
   f2b_parses=$(_parses "$f2b_f")
   set -- $(_f2_core_naming "$F2BD")
   f2b_core=$(_num "$1"); shift 3 2>/dev/null; f2b_names="$*"
-  if [ "$f2b_before" -eq 1 ] && [ "$f2b_after" -eq 0 ] && [ "$f2b_naming" -ge 1 ] \
+  # `-ge 1`, not `-eq 1`: the next legitimate inline allow in upgrade-project.sh
+  # must not turn this case red — what is pinned is that EVERY marker is gone
+  # and the file then counts as the one core file.
+  if [ "$f2b_before" -ge 1 ] && [ "$f2b_after" -eq 0 ] && [ "$f2b_naming" -ge 1 ] \
      && [ "$f2b_same_lines" -eq 1 ] && [ "$f2b_parses" -eq 1 ] \
      && [ "$f2b_core" -eq 1 ] && [ "$f2b_names" = "scripts/upgrade-project.sh" ]; then
-    pass "F2b: with the reasoned marker stripped from its one line (1 -> 0 markers, the line still names the module, same line count, parses) the F2 probe names scripts/upgrade-project.sh as the one core file — the exclusion is keyed on the lint's marker and on nothing else"
+    pass "F2b: with the reasoned marker stripped from its line(s) ($f2b_before -> 0 markers, the file still names the module, same line count, parses) the F2 probe names scripts/upgrade-project.sh as the one core file — the exclusion is keyed on the lint's marker and on nothing else"
   else
-    fail_ "F2b" "markers_before=$f2b_before (want 1) markers_after=$f2b_after (want 0) naming_lines=$f2b_naming (want >=1) same_line_count=$f2b_same_lines (want 1) parses=$f2b_parses (want 1) core=$f2b_core (want 1) names='$f2b_names' (want scripts/upgrade-project.sh)"
+    fail_ "F2b" "markers_before=$f2b_before (want >=1) markers_after=$f2b_after (want 0) naming_lines=$f2b_naming (want >=1) same_line_count=$f2b_same_lines (want 1) parses=$f2b_parses (want 1) core=$f2b_core (want 1) names='$f2b_names' (want scripts/upgrade-project.sh)"
+  fi
+fi
+
+# F2c — fail CLOSED on a waiver the lint would take but F2 must not: the lint's
+# T2 allow accepts any reason, so a marked `. "$SCRIPT_DIR/lib/adopt/…"` passes
+# it. Appended to a copy of upgrade-project.sh (never executed — `if false`),
+# the probe must still name scripts/upgrade-project.sh: the line's code part is
+# an executable reference, so the marker waives nothing. Landing is asserted by
+# the line's own presence (once), the +1 line count, and a parse.
+F2CD="$(newtmp)"
+F2C_LINE='if false; then . "$SCRIPT_DIR/lib/adopt/adopt-test-debt.sh"; fi   # lint-module-dependencies: allow bogus'
+if ! cp -p "$REPO_ROOT/init.sh" "$F2CD/" || ! cp -R "$REPO_ROOT/scripts" "$F2CD/scripts"; then
+  fail_ "F2c" "could not copy the tree"
+else
+  f2c_f="$F2CD/scripts/upgrade-project.sh"
+  printf '%s\n' "$F2C_LINE" >> "$f2c_f"
+  f2c_landed=$(grep -c -F -- "$F2C_LINE" "$f2c_f"); f2c_landed=$(_num "$f2c_landed")
+  f2c_plus_one=0
+  [ "$(( $(grep -c '' "$REPO_ROOT/scripts/upgrade-project.sh") + 1 ))" -eq "$(grep -c '' "$f2c_f")" ] && f2c_plus_one=1
+  f2c_parses=$(_parses "$f2c_f")
+  set -- $(_f2_core_naming "$F2CD")
+  f2c_core=$(_num "$1"); shift 3 2>/dev/null; f2c_names="$*"
+  if [ "$f2c_landed" -eq 1 ] && [ "$f2c_plus_one" -eq 1 ] && [ "$f2c_parses" -eq 1 ] \
+     && [ "$f2c_core" -eq 1 ] && [ "$f2c_names" = "scripts/upgrade-project.sh" ]; then
+    pass "F2c: a marked dot-source of the module appended to a copy of upgrade-project.sh (landed once, +1 line, parses) is NOT waived — the probe names scripts/upgrade-project.sh as core; the lint's any-reason allow does not reach F2 for an executable reference"
+  else
+    fail_ "F2c" "landed=$f2c_landed (want 1) plus_one_line=$f2c_plus_one (want 1) parses=$f2c_parses (want 1) core=$f2c_core (want 1) names='$f2c_names' (want scripts/upgrade-project.sh)"
   fi
 fi
 
