@@ -197,8 +197,17 @@ accum_requirement_state() {
   #
   # The DURABLE declarations (manifest, settings*) still fail closed when corrupt.
   # That is where a real declaration lives, and where the operator can fix it.
-  if [ -f ".claude/tool-usage.json" ] && _accum_json_ok ".claude/tool-usage.json"; then   # BL-233-WPB-LEDGER-EPHEMERAL
-    if [ "$(jq -r '.mcp_requirements.qdrant_required // false' ".claude/tool-usage.json" 2>/dev/null)" = "true" ]; then
+  #
+  # `## BL-356:` the ledger is the SESSION's, named from the session's root:
+  # under a hook (pre-commit-gate.sh) the working directory follows Claude into
+  # a worktree or a subdirectory, where the ledger is a different one or none.
+  # Outside a hook (check-phase-gate.sh, a test) $CLAUDE_PROJECT_DIR is unset and
+  # the path is the cwd-relative one it always was. The declarations above stay
+  # per-checkout: they are the checkout's. Same spelling as the five hooks (grep
+  # BL-356-LEDGER-ROOT).
+  local _ledger="${CLAUDE_PROJECT_DIR:+$CLAUDE_PROJECT_DIR/}.claude/tool-usage.json"   # BL-356-LEDGER-ROOT-ACCUM
+  if [ -f "$_ledger" ] && _accum_json_ok "$_ledger"; then   # BL-233-WPB-LEDGER-EPHEMERAL
+    if [ "$(jq -r '.mcp_requirements.qdrant_required // false' "$_ledger" 2>/dev/null)" = "true" ]; then
       _untracked_hit=1   # BL-233-WPB-LEDGER-NEVER-TRACKED
     fi
   fi

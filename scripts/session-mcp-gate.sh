@@ -63,7 +63,19 @@
 #   - JSON with permissionDecision: "deny" = block
 set -uo pipefail
 
-TOOL_USAGE=".claude/tool-usage.json"
+# `## BL-356:` THE LEDGER IS THE SESSION'S, SO IT IS NAMED FROM THE SESSION'S
+# ROOT. A hook runs in Claude's current directory, which follows Claude into a
+# linked worktree (EnterWorktree) or a subdirectory (cd); $CLAUDE_PROJECT_DIR
+# stays at the root the session started in (code.claude.com/docs/en/hooks).
+# Named from the working directory, a worktree got a DIFFERENT ledger: none, so
+# every Write and Edit was blocked although the session's calls were recorded —
+# or a stale one no session start ever reset, which passed this check with no
+# MCP call made (`## BL-236:`'s class, through the working directory). Unset or
+# empty (a direct run, a test, the phase gate outside a hook) the path is the
+# cwd-relative one it always was. ONE spelling in every reader and writer of
+# this file — grep `BL-356-LEDGER-ROOT` for the siblings. The two records below
+# stay per-checkout on purpose: that is the entry's Open question, not decided.
+TOOL_USAGE="${CLAUDE_PROJECT_DIR:+$CLAUDE_PROJECT_DIR/}.claude/tool-usage.json"   # BL-356-LEDGER-ROOT-MCP
 PROCESS_STATE=".claude/process-state.json"
 ATTEST_JSONL=".claude/mcp-attestations.jsonl"
 

@@ -1649,7 +1649,12 @@ HOOKEOF
 fi
 
 # Process checklist passed. Now check tool usage (warnings only, not blocking).
-TOOL_USAGE=".claude/tool-usage.json"
+# `## BL-356:` the session's ledger, named from the session's root — this hook
+# runs in Claude's working directory, which may be a worktree or a subdirectory
+# holding a different ledger or none. Unset, the path is the cwd-relative one it
+# always was. Same spelling as its siblings (grep BL-356-LEDGER-ROOT).
+# PHASE_STATE stays per-checkout: it is the checkout's own record.
+TOOL_USAGE="${CLAUDE_PROJECT_DIR:+$CLAUDE_PROJECT_DIR/}.claude/tool-usage.json"   # BL-356-LEDGER-ROOT-COMMIT
 PHASE_STATE=".claude/phase-state.json"
 WARNINGS=""
 

@@ -92,6 +92,10 @@
 # unit-lane exemption and belongs in the tests.yml fast lane.
 
 set -o pipefail
+# `## BL-356:` the hooks and the library resolve the ledger from
+# CLAUDE_PROJECT_DIR; this suite drives them directly against fixture-local
+# ledgers, so it must not inherit the variable from the Claude Code shell.
+unset CLAUDE_PROJECT_DIR
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -2221,9 +2225,12 @@ fi
 # which declares no Qdrant at all, must go back to being hard-blocked by one
 # corrupt byte of scratch. This is the denial-of-service the arm was scoped to
 # prevent, so it needs its own mutant rather than riding on A9's.
+# The path is `$_ledger` since `## BL-356:` (`# BL-356-LEDGER-ROOT-ACCUM`, the
+# line above the marked one); this find string must match the shipped line
+# byte for byte or _mk_mutant_repo reports "mutation did not apply".
 if _mk_mutant_repo "M15" "scripts/lib/accumulation.sh" "# BL-233-WPB-LEDGER-EPHEMERAL" \
-      'if [ -f ".claude/tool-usage.json" ] && _accum_json_ok ".claude/tool-usage.json"; then   # BL-233-WPB-LEDGER-EPHEMERAL' \
-      'if [ -f ".claude/tool-usage.json" ]; then _accum_json_ok ".claude/tool-usage.json" || _unreadable=1   # BL-233-WPB-LEDGER-EPHEMERAL'; then
+      'if [ -f "$_ledger" ] && _accum_json_ok "$_ledger"; then   # BL-233-WPB-LEDGER-EPHEMERAL' \
+      'if [ -f "$_ledger" ]; then _accum_json_ok "$_ledger" || _unreadable=1   # BL-233-WPB-LEDGER-EPHEMERAL'; then
   M15F="$(newtmp)"; mk_proj "$M15F" 3; source_commit "$M15F"
   printf '%s' '{' > "$M15F/.claude/tool-usage.json"
   _run "$M15F" --gate phase_2_to_3; m15_clean=$GISSUES
