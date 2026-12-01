@@ -27439,7 +27439,8 @@ do" list, item 2) and document that a server-side refusal delivered as an ordina
 **Severity:** High — fails open: a worktree's ledger is not reset by a session that starts in another directory, so a
 later session working there passes the check without one MCP call; one such ledger was on this machine when this was
 logged
-**Status:** Open
+**Status:** Closed — shipped 2026-12-01 (PR #544, commits `956b1aae`, `799a2691`); the Open question below stays
+recorded, not decided
 
 **What.** Five hooks name the session ledger relative to the hook's working directory, as
 `TOOL_USAGE=".claude/tool-usage.json"`: `scripts/session-mcp-gate.sh`, `scripts/track-tool-usage.sh`,
@@ -27514,6 +27515,39 @@ category the Siblings paragraph uses to set `## BL-278:` apart — and both of i
 from readers. The MCP check's attestation records (`.claude/mcp-attestations.jsonl`, appended on every attestation, and
 `mcp_attestations[]` there, appended whenever jq can rewrite the file) have no reader; where they belong is a question of which checkout's audit trail
 they join.
+
+**Shipped (PR #544, Karl's go of 2026-12-01).** One idiom at seven sites (`# BL-356-LEDGER-ROOT-*`) —
+`TOOL_USAGE="${CLAUDE_PROJECT_DIR:+$CLAUDE_PROJECT_DIR/}.claude/tool-usage.json"` — `# BL-356-LEDGER-ROOT-MCP`,
+`-TRACKER`, `-SESSION`, `-COMMIT`, `-STOP` in the five hooks, `-ACCUM` in `accum_requirement_state` and `-PHASE` in
+`_cpg_check_accumulation`'s parse check; directory creation follows the ledger (`# BL-356-LEDGER-DIR-TRACKER`,
+`# BL-356-LEDGER-DIR-SESSION`); an unset or empty variable falls back to the working directory, which is what every
+direct run and the phase gate see. The adversarial review found that the `# BL-311-GATE-CONFIG` requirement derivation
+in `session-test-gate-check.sh` still read `.claude/settings.json` and `.claude/settings.local.json` from the hook's
+working directory and wrote the result into the now-shared ledger — a compact fired from a worktree set
+`qdrant_required` false for the whole session and the check at the root allowed a Write with no MCP call, which the
+old code denied; the second commit resolves those two files from the same root (`# BL-356-LEDGER-ROOT-DERIVE`). New
+suite `tests/test-bl356-ledger-project-dir.sh` (30 cases: false block gone, fail-open gone with the stale worktree
+ledger untouched, subdirectory, `additional_required` from the root, tracker and session resets act on the root,
+pre-commit and phase readers, fallback unchanged, Stop summary, requirement derivation on compact from a worktree and
+from a subdirectory; eleven mutation proofs); red with the parent's scripts 2/25 (the 27-case first cut), green 30/0.
+The five hook-driving suites now `unset CLAUDE_PROJECT_DIR` so an inherited export cannot skew them (bl233-mcp-outcome
+51/0 with a bogus export; 21/30 before). Hook wiring unchanged; `init.sh` copies all seven scripts verbatim, so
+generated projects get the fix by construction. Sibling suites unchanged-green (bl233-mcp-outcome 51/0,
+bl233-wpb-accumulation 100/0, session-test-gate-check-merge 20/0, bl314 98/0, bl335 51/0); run-lints 17/17.
+
+**Residuals (2026-12-01).** (1) The Open question above is unchanged and undecided: `.claude/process-state.json`'s
+accumulation record and the attestation records still land in the checkout the hook runs in (item 6 measured live on
+the branch: a `qdrant-store` from a worktree wrote the store row to the root ledger and `mcp_accumulation` to the
+worktree's tracked process-state). Options for Karl: (A) move those writers to `$CLAUDE_PROJECT_DIR` with the ledger —
+a store from a worktree then counts for the session, but the two readers (`_cpg_accum_last_store`, the commit-time
+accumulation warning beside `# BL-233-WPB-ACCPREV-ONELINE`) read their own checkout and would have to move too or
+disagree; (B) leave per checkout — writer and readers agree, and a store from a worktree stays invisible to the main
+checkout's readers. Builder and supervisor recommend (B) until the readers' semantics are decided; (B) is what
+shipped. (2) Whether a hook's working directory follows a Bash `cd` live was asserted from the docs, not measured; the
+subdirectory cases pin the behaviour either way. (3) `tests/test-bl276-stdin-hang.sh` leaves `tests/.bl276-mutant-*`
+copies behind (its EXIT trap expands `$MUTANTS` unquoted, so the space in this checkout's path splits every entry) —
+pre-existing, seen while running it here. (4) The first commit's message says Writes were "refused"; the check blocks
+(vocabulary; messages are immutable).
 
 ## BL-357: adoption should gitignore `.claude/approvals.jsonl` in public repositories only
 
