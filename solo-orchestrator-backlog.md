@@ -28626,8 +28626,8 @@ no-argument run on this repository.
 **Severity:** High, fix-first (Karl, 2026-11-26) — on an organizational or sponsored-POC project a correct change
 cannot be committed without an operator exception recorded for a change that did nothing wrong; it is why run 4's
 pass line (one test-first iOS change committed through the installed checks, pushed, CI recorded) was not met
-**Status:** Open — Fix bullets 1–3 shipped 2026-11-28 (PR #542, commit `c4b802e1`); bullet 4 (old baselines) awaits
-Karl's ruling
+**Status:** Closed — shipped 2026-11-28 (PR #542, commit `c4b802e1`) and 2026-12-01 (PR #543, commits `d575e78f`,
+`3261ac1b`, `604c2edf`)
 
 **What.** `_bl072_is_test_file` in `scripts/lib/tdd-classify.sh` recognises a test by tree (`tests/`, `test/`,
 `__tests__/`, `spec/`) or by basename for Go, TypeScript/JavaScript, Python, Kotlin, Java, Groovy, Scala, Ruby, Rust
@@ -28711,6 +28711,40 @@ through the current classifier, keeps an audit row (`action="rewritten"`) and `d
 operators to run it, so A costs a pointer in the upgrade output, not a build; (B) an upgrade-path step that drops only
 the entries now classified as tests and prints each one; (C) lazy self-heal on touch. Recommended A now (it exists), B
 later only if upgrades should re-baseline unasked.
+
+**Closed (2026-12-01, Karl's rulings of that day).** Fix bullet 4 = option A: `scripts/upgrade-project.sh`'s BL-088
+source-closure backfill prints one `[WARN]` note when its copy CHANGES `scripts/lib/tdd-classify.sh` (compared before
+the copy; a first-time copy counts) AND the project has a `.claude/test-debt.json` (`# BL-377-REBASELINE-NOTE`,
+`# BL-377-REBASELINE-TESTDEBT`): the classifier is no longer the one the baseline was censused with, the baseline may
+list test files as untested, and the exact command to re-census —
+`bash "<framework>/scripts/lib/adopt/adopt-test-debt.sh" --write --root .` with the real framework path — which keeps
+the ledger's audit row. The upgrade never re-baselines unasked; no note when the content did not change or there is no
+ledger; all three routes (`--backfill-only`, the full upgrade, `--sync-framework` step d) reach the one block. Suite
+`tests/test-bl107-tdd-all-languages.sh` is untouched; new `tests/test-bl377-rebaseline-note.sh` (8/0; 2/5 red at the
+parent) pins the note on `--backfill-only` and the full path with two mutation proofs. Found by the review and fixed
+on the branch: `tests/test-brownfield-wp5b-test-debt.sh` F2 (a whole-tree grep for the module basename) went 57/0 →
+56/1 and now honours the lint's reasoned waiver (`# lint-module-dependencies: allow …`) per line, waiving only a line
+whose code part carries none of `source `, `. "`, `. $`, `bash "`, `bash $`, `exec ` (F2b: marker stripped → F2 names
+the file; F2c: a bogus reasoned dot-source is not waived; 61/0); and the standalone `--write` path of
+`adopt-test-debt.sh` printed `adopt_touched_disk: command not found` (the BL-225 line called a driver-only function;
+rc swallowed by `set -uo pipefail`) — now `command -v … && …`, pinned by wp5b A6 (two standalone writes, 0 stderr
+bytes, audit `created` → `rewritten`) and mutant M14. `*Spec.swift` stays a test basename (Karl, 2026-12-01; residual
+1 above closed as accepted).
+
+**Residuals (2026-12-01).** (1) The note is one-shot: it compares the project's `tdd-classify.sh` with the
+framework's, so after the first upgrade a second run prints nothing while the ledger may still be the stale census —
+the ledger carries no classifier identity; the cheapest later lever is a classifier fingerprint in the ledger that
+`--check` could compare. (2) `--sync-framework` reaches the same block but is uncased in the suite (run by hand: note
+printed, rc 0, ledger unchanged). (3) F2's waiver denylist is a short list of spellings, not a parser: `bash -c "…"`,
+a path held in a variable assigned on another line, direct execution of the module file, and `sh "…"` pass both F2 and
+`scripts/lint-module-dependencies.sh`; each still needs a reviewer to accept a bogus reason on an executing line. The
+suggested follow-up is an allowlist on top: waive only a line whose first word is a printer (`print_warn`,
+`print_info`, `print_ok`, `echo`, `printf`) and that carries no denylist token. A rewrite of the note line with single
+outer quotes would trip the `bash "` token and fail F2 — the safe direction. (4) Pre-existing, untouched:
+`upgrade-project.sh --help` does not list `--backfill-only`; with `CDF_HOME` pointing at a missing path the script
+prints a `FRAMEWORK_VERSION: No such file` line before its own notice; a directory or symlink at
+`scripts/lib/tdd-classify.sh` is copied into or written through by the BL-088 backfill (an inherited edge, not this
+change's).
 
 ## BL-378: a commit-time block is printed after the project's whole test log, so the agent never sees why the commit was blocked
 
@@ -29242,3 +29276,53 @@ collision archive (both replaced files archived with working restore lines, noth
 holding only adoption's files); the Guardrails installer's `mobile-app` profile pick; `resume.sh`'s assessment prompt
 before the assessment and the Phase 0 prompt ("THIS PROJECT WAS ADOPTED, NOT SCAFFOLDED") after it, as
 `docs/adoption.md` § 6 says.
+
+## BL-374: Solo's own long runs — the aggregator and the lint sweep — have no process-tree watchdog; consume Guardrails' `run-limited.sh`
+
+**Logged:** 2026-11-12 (number reserved after the 2026-11-11 kernel panic; entry written 2026-12-01 on Karl's go)
+**Category:** Gap (safety — runaway processes)
+**Severity:** High — on 2026-11-11 an unattended review's harness left a single-threaded `sh` spinning for 13 h 20 m
+(39,285 s CPU) until the host kernel-panicked with its `data.kalloc.1024` zone exhausted; nothing in this repository
+watched, limited or killed it, and the Bash tool's own 600 s timeout stops only the direct child
+**Status:** Open — build waits on Guardrails 4.6.0 (`scripts/run-limited.sh`, `hooks/runaway-scan.sh`); the version
+floor that makes the hook reach projects ships in PR #537 (`## BL-375:`, the entry that PR adds; not on main until it
+merges)
+
+**What.** Karl's ruling 2026-11-12: the generic parts live in Development Guardrails — a watchdog library, a
+`run-limited` command and an orphan-scan hook (its issue #54, branch `feat/runaway-safeguard`, target v4.6.0) — and
+Solo consumes them. The contract that session named: `scripts/run-limited.sh`, sourced, gives
+`cdf_run_limited <secs> -- <cmd>`; as a CLI, `--limit N [--launcher PID] -- <cmd>`, with `CDF_RUN_LIMIT` as the
+default and exit 2 when no limit is given; exit 124 when the limit kills the tree, 125 when the launcher is gone,
+otherwise the command's own rc; a ledger `.claude/watchdog.jsonl` (cwd-relative, `CDF_WATCHDOG_LEDGER` to override)
+covered by an Edit deny rule and config-guard; `hooks/runaway-scan.sh` on SessionStart and Stop (timeout 10, no
+onFailure) reporting through systemMessage/additionalContext; additive reasons `stragglers` (group leftovers after a
+normal finish, command rc kept) and an idle-orphan report once per session. Solo today: the only process-group
+watchdog in this repository is the review generator's (`# BL-128-REVIEW-WATCHDOG` in
+`evaluation-prompts/Projects/run-reviews.sh`, `REVIEW_TIMEOUT_SECS`, per `claude -p` review);
+`tests/full-project-test-suite.sh`'s `run_child_suite` runs each child unbounded and `scripts/run-lints.sh` has none;
+every agent brief since 2026-11-11 forbids background runs, stdin-closing probes and Docker by rule, not by mechanism.
+
+**Direction.** (1) `tests/full-project-test-suite.sh` and `scripts/run-lints.sh` run each child through
+`cdf_run_limited` when `~/.claude-dev-framework` is at 4.6.0 or later and carries `scripts/run-limited.sh`; below that
+they run as today and print one line saying the watchdog is absent (loud, not silent, and not fail-closed: the CI unit
+lane runs suites directly, not through the aggregator). (2) One mechanism, not two: fold `run-reviews.sh`'s
+`REVIEW_TIMEOUT_SECS` group watchdog (`# BL-128-REVIEW-WATCHDOG`) into `cdf_run_limited` or state in its header why
+both stay. (3) A per-child limit the operator can raise (`SOIF_RUN_LIMIT`, default chosen from `## BL-350:`'s measured
+leg times), and the watchdog's exit 124/125 surfaced in the aggregator's tally as a named failure, never folded into
+"failed". (4) A CLAUDE.md ENVIRONMENT TRAPS bullet: every long or probing command in an agent brief goes through the
+watchdog; reproductions of suspected loops only with Karl present; sample
+`zprint | awk '$1=="data.kalloc.1024"{print $7}'` before and after (alert at 100,000 in use or a jump of 5,000 within
+an hour, Karl's line of 2026-11-26). (5) The deferred `pre-commit-gate.sh` fast-path branch
+(`fix/bl370-gate-fast-path`, whose first review is what ran away) gets its re-review only under this wiring. Generated
+projects need nothing here: the orphan-scan hook reaches them through the registration PR #537 carries whole
+(`## BL-375:`, which that PR adds).
+
+**Evidence.** The incident and its measurements are in the session record of 2026-11-11 (memory note
+`feedback_no_unattended_runaways`; Qdrant `dev-memory`, project solo-orchestrator, dated 2026-11-11/12); the Guardrails
+contract text is that session's message of 2026-11-12, quoted above verbatim. Zone counter since the reboot: 659
+(2026-11-11) → 22,887 (2026-11-28, uptime 17 d), no runaway process found; attribution of the drift unverified.
+
+**Done when.** On a host with Guardrails ≥ 4.6.0, every child of the aggregator and of `scripts/run-lints.sh` runs
+under `cdf_run_limited`, a fixture child that outlives its limit is killed as a process tree and reported as exit 124
+by name, and a host below 4.6.0 prints the one-line absence notice; CLAUDE.md carries the bullet; a mutation proof
+per decision line; the fast-path branch's re-review has run under it.
