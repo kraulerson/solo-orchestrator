@@ -166,6 +166,19 @@ set_tier() {
 LEDGER_RC=0
 write_ledger() { local d="$1" lib="${2:-$LIB}"; LEDGER_RC=0; ( unset GITHUB_BASE_REF; cd "$d" && bash "$lib" --write --root "$d" ) >/dev/null 2>&1 || LEDGER_RC=$?; return 0; }
 
+# write_ledger_err DIR [LIB] — write_ledger's run with stderr KEPT in a file
+# (WERR_OUT) and the exit status in WERR_RC, invoked the way the `## BL-377:`
+# upgrade note tells the operator to: from inside DIR, `--root .`.
+# write_ledger discards both streams, which is how a `command not found` on the
+# writer's standalone branch stayed invisible to every case that uses it (A6).
+WERR_RC=0; WERR_OUT=""
+write_ledger_err() {
+  local d="$1" lib="${2:-$LIB}"
+  WERR_RC=0; WERR_OUT="$TOPTMP/werr-$$-$RANDOM"
+  ( unset GITHUB_BASE_REF; cd "$d" && bash "$lib" --write --root . ) >/dev/null 2>"$WERR_OUT" || WERR_RC=$?
+  return 0
+}
+
 # check_in DIR [LIB] — run the ratchet. Sets CHK_RC and CHK_OUT (a FILE path,
 # beside the fixture and never inside it: a scratch file in the repository
 # would appear in the very `git status` the staged-set arms read).
@@ -271,6 +284,33 @@ else
     pass "A5: the # BL-107-RUST-INLINE-TESTS content probe is carried — a file whose only tests are #[cfg(test)] is NOT ledgered, and its bare sibling is"
   else
     fail_ "A5" "inline_tested_listed=$a5_inline (want 0) bare_listed=$a5_bare (want 1)"
+  fi
+fi
+
+# A6 — the standalone writer, run EXACTLY as the `## BL-377:` upgrade note
+# prints it (`bash <lib> --write --root .` from the project folder), with
+# stderr KEPT. write_ledger discards both streams, so the standalone branch's
+# `adopt_touched_disk: command not found` (`# BL-225-TOUCHED-DISK` — the
+# function lives in adopt-core.sh, which standalone never sources) was
+# invisible to every case above, and rc could not tell: the function returns 0
+# after it. Two writes, so the second exercises the `rewritten` audit row the
+# note promises; both must leave stderr at ZERO BYTES, this file's own
+# structural discriminator for "silent".
+A6D="$(newtmp)/p"
+if ! mk_repo "$A6D"; then
+  fail_ "A6" "fixture setup failed"
+else
+  write_ledger_err "$A6D"; a6_rc1=$WERR_RC; a6_err1="$WERR_OUT"
+  write_ledger_err "$A6D"; a6_rc2=$WERR_RC; a6_err2="$WERR_OUT"
+  a6_cnf=$(cat "$a6_err1" "$a6_err2" | grep -c 'command not found'); a6_cnf=$(_num "$a6_cnf")
+  a6_bytes=$(( $(_bytes "$a6_err1") + $(_bytes "$a6_err2") ))
+  a6_action=$(jq -r '.audit[-1].action // ""' "$A6D/.claude/test-debt.json" 2>/dev/null)
+  a6_rows=$(jq -r '.audit | length' "$A6D/.claude/test-debt.json" 2>/dev/null); a6_rows=$(_num "$a6_rows")
+  if [ "$a6_rc1" -eq 0 ] && [ "$a6_rc2" -eq 0 ] && [ "$a6_cnf" -eq 0 ] && [ "$a6_bytes" -eq 0 ] \
+     && [ "$a6_action" = "rewritten" ] && [ "$a6_rows" -eq 2 ]; then
+    pass "A6: the standalone writer, run as the BL-377 note prints it, is silent on stderr (0 bytes, no 'command not found') on both the created and the rewritten write, rc 0, and the second write keeps the audit trail (2 rows, last action=rewritten)"
+  else
+    fail_ "A6" "rc1=$a6_rc1 rc2=$a6_rc2 (want 0) command_not_found=$a6_cnf (want 0) stderr_bytes=$a6_bytes (want 0) last_action='$a6_action' (want rewritten) audit_rows=$a6_rows (want 2); stderr: $(cat "$a6_err1" "$a6_err2" 2>/dev/null | head -2)"
   fi
 fi
 
@@ -704,34 +744,93 @@ fi
 # this exclusion silently — and `scripts/adopt-project.sh` is precisely such a
 # path: it is the module's ENTRY SCRIPT, so it is module code by the manifest's
 # own definition even though it lives beside core scripts.
-f2_hits="$TOPTMP/f2-hits"
-f2_mods="$TOPTMP/f2-modules"
-grep -rl 'adopt-test-debt' "$REPO_ROOT/init.sh" "$REPO_ROOT/scripts" 2>/dev/null > "$f2_hits"
-sed -n '/MODULE-DEPS-MANIFEST-BEGIN/,/MODULE-DEPS-MANIFEST-END/p' "$REPO_ROOT/scripts/lint-module-dependencies.sh" \
-  | grep -o '"adopt|[^"]*"' | sed 's/^"adopt|//; s/"$//' > "$f2_mods"
-f2_total=$(grep -c . "$f2_hits"); f2_total=$(_num "$f2_total")
-f2_modrows=$(grep -c . "$f2_mods"); f2_modrows=$(_num "$f2_modrows")
-f2_core=0
-f2_names=""
-while IFS= read -r f2_hit; do
-  [ -n "$f2_hit" ] || continue
-  f2_rel="${f2_hit#"$REPO_ROOT"/}"
-  f2_is_module=0
-  while IFS= read -r f2_mp; do
-    [ -n "$f2_mp" ] || continue
-    case "$f2_rel" in "$f2_mp"|"$f2_mp"*) f2_is_module=1 ;; esac
-  done < "$f2_mods"
-  if [ "$f2_is_module" -eq 0 ]; then
-    f2_core=$((f2_core + 1))
-    f2_names="$f2_names $f2_rel"
-  fi
-done < "$f2_hits"
+#
+# ONE LINE-LEVEL EXCLUSION, keyed on the lint's own reasoned waiver. Since
+# `## BL-377:` the probe is per LINE, not per file: a line carrying the EXACT
+# marker `# lint-module-dependencies: allow ` (trailing space — the lint's own
+# exact-token rule, so `allowed because …` waives nothing here either) is
+# dropped before a file counts as naming the module. F2 honours that waiver
+# because the lint has already judged the line, with a reason written on it,
+# and because the one such line today is scripts/upgrade-project.sh's BL-377
+# re-baseline note, which interpolates into a STRING the command the operator
+# is told to run — core sources and runs nothing from the module there. A core
+# line naming the file WITHOUT the marker still counts: F2b strips the marker
+# from a copy of the tree and the same probe must then name
+# scripts/upgrade-project.sh as core.
+#
+# _f2_core_naming ROOT — echoes "core total modrows[ names…]" for the tree at
+# ROOT (init.sh + scripts/), so F2 and F2b run ONE probe against two roots.
+_f2_core_naming() {
+  local root="$1" hits="$TOPTMP/f2-hits-$$-$RANDOM" mods="$TOPTMP/f2-mods-$$-$RANDOM"
+  local f="" rel="" mp="" is_module=0 core=0 total=0 modrows=0 names="" n=0
+  # `grep -c`, not `grep -q`: -q exits on its first match, the upstream grep can
+  # take SIGPIPE on a file longer than the pipe buffer, and under pipefail the
+  # pipeline then reads as failed and the file silently drops out of the hits.
+  grep -rl 'adopt-test-debt' "$root/init.sh" "$root/scripts" 2>/dev/null \
+    | while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        n=$(grep -v -F -- '# lint-module-dependencies: allow ' "$f" | grep -c 'adopt-test-debt'); n=$(_num "$n")
+        [ "$n" -gt 0 ] && printf '%s\n' "$f"
+      done > "$hits"
+  sed -n '/MODULE-DEPS-MANIFEST-BEGIN/,/MODULE-DEPS-MANIFEST-END/p' "$root/scripts/lint-module-dependencies.sh" \
+    | grep -o '"adopt|[^"]*"' | sed 's/^"adopt|//; s/"$//' > "$mods"
+  total=$(grep -c . "$hits"); total=$(_num "$total")
+  modrows=$(grep -c . "$mods"); modrows=$(_num "$modrows")
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    rel="${f#"$root"/}"
+    is_module=0
+    while IFS= read -r mp; do
+      [ -n "$mp" ] || continue
+      case "$rel" in "$mp"|"$mp"*) is_module=1 ;; esac
+    done < "$mods"
+    if [ "$is_module" -eq 0 ]; then
+      core=$((core + 1))
+      names="$names $rel"
+    fi
+  done < "$hits"
+  printf '%s %s %s%s\n' "$core" "$total" "$modrows" "$names"
+}
+set -- $(_f2_core_naming "$REPO_ROOT")
+f2_core=$(_num "$1"); f2_total=$(_num "$2"); f2_modrows=$(_num "$3"); shift 3 2>/dev/null; f2_names="$*"
+# The waived lines, counted for the record: the pass line names the figure, so
+# a second reasoned waiver shows up in the output instead of being absorbed.
+f2_waived=$(grep -r -F -- '# lint-module-dependencies: allow ' "$REPO_ROOT/init.sh" "$REPO_ROOT/scripts" 2>/dev/null | grep -c 'adopt-test-debt'); f2_waived=$(_num "$f2_waived")
 # The vacuity floor: "no core file names it" must not be reachable by scanning
 # nothing. The module's own files DO name it, so a zero total is a broken probe.
 if [ "$f2_core" -eq 0 ] && [ "$f2_total" -gt 0 ] && [ "$f2_modrows" -gt 0 ]; then
-  pass "F2 (M3): every file that names adopt-test-debt is in the adopt module's own manifest inventory ($f2_total naming files, $f2_modrows manifest rows) — core -> module stays unreachable by grep as well as by lint"
+  pass "F2 (M3): every file that names adopt-test-debt on an unwaived line is in the adopt module's own manifest inventory ($f2_total naming files, $f2_modrows manifest rows, $f2_waived waived line(s) carrying the lint's reasoned marker) — core -> module stays unreachable by grep as well as by lint"
 else
   fail_ "F2" "core files naming adopt-test-debt: $f2_core (want 0):$f2_names | total_naming_files=$f2_total (want >0) manifest_rows=$f2_modrows (want >0)"
+fi
+
+# F2b — the exclusion is keyed on the MARKER and on nothing else: strip it from
+# the one waived line in a COPY of the tree (the line still names the module,
+# now unwaived) and the same probe must name scripts/upgrade-project.sh as the
+# one core file. The strip is asserted landed by the marker's own absence AND
+# the module name's continued presence in the file, same line count, parses.
+F2BD="$(newtmp)"
+if ! cp -p "$REPO_ROOT/init.sh" "$F2BD/" || ! cp -R "$REPO_ROOT/scripts" "$F2BD/scripts"; then
+  fail_ "F2b" "could not copy the tree"
+else
+  f2b_f="$F2BD/scripts/upgrade-project.sh"
+  f2b_before=$(grep -c -F -- '# lint-module-dependencies: allow ' "$f2b_f"); f2b_before=$(_num "$f2b_before")
+  f2b_tmp="$F2BD/upgrade-project.stripped"
+  awk '{ i = index($0, "# lint-module-dependencies: allow "); if (i > 0) $0 = substr($0, 1, i - 1); print }' "$f2b_f" > "$f2b_tmp" && cat "$f2b_tmp" > "$f2b_f"
+  f2b_after=$(grep -c -F -- '# lint-module-dependencies: allow ' "$f2b_f"); f2b_after=$(_num "$f2b_after")
+  f2b_naming=$(grep -c 'adopt-test-debt' "$f2b_f"); f2b_naming=$(_num "$f2b_naming")
+  f2b_same_lines=0
+  [ "$(grep -c '' "$REPO_ROOT/scripts/upgrade-project.sh")" -eq "$(grep -c '' "$f2b_f")" ] && f2b_same_lines=1
+  f2b_parses=$(_parses "$f2b_f")
+  set -- $(_f2_core_naming "$F2BD")
+  f2b_core=$(_num "$1"); shift 3 2>/dev/null; f2b_names="$*"
+  if [ "$f2b_before" -eq 1 ] && [ "$f2b_after" -eq 0 ] && [ "$f2b_naming" -ge 1 ] \
+     && [ "$f2b_same_lines" -eq 1 ] && [ "$f2b_parses" -eq 1 ] \
+     && [ "$f2b_core" -eq 1 ] && [ "$f2b_names" = "scripts/upgrade-project.sh" ]; then
+    pass "F2b: with the reasoned marker stripped from its one line (1 -> 0 markers, the line still names the module, same line count, parses) the F2 probe names scripts/upgrade-project.sh as the one core file — the exclusion is keyed on the lint's marker and on nothing else"
+  else
+    fail_ "F2b" "markers_before=$f2b_before (want 1) markers_after=$f2b_after (want 0) naming_lines=$f2b_naming (want >=1) same_line_count=$f2b_same_lines (want 1) parses=$f2b_parses (want 1) core=$f2b_core (want 1) names='$f2b_names' (want scripts/upgrade-project.sh)"
+  fi
 fi
 
 # F3 — M2: the entry script's declared core-lib list must actually name the
@@ -1470,6 +1569,30 @@ else
     pass "M13: the same flip on the empty-inventory guard produces the same silent guess — asserted on the ledger's bytes, not on an exit code, because a written ledger is what makes it dangerous"
   else
     fail_ "M13" "control_rc=$m13_ctl (want 2) mutant_rc=$m13_mut (want 0) framework_path_in_mutant_ledger=$m13_fw (want 1) sites=$m13_sites (want 1) changed_lines=$m13_changed (want 2) parses=$m13_parses (want 1)"
+  fi
+fi
+
+# ── M14: excise the standalone guard on the touched-disk call → the writer the
+# BL-377 note points operators at says `command not found` again ───────────
+# The control is the mirror's writer as shipped (stderr empty); the mutant
+# replaces the one `# BL-225-TOUCHED-DISK` line with the bare call. rc stays 0
+# on both — the function returns 0 after that line — which is why no exit-code
+# case in this file could ever see it, and why A6 and this case read BYTES.
+M14D="$(newtmp)"
+if ! mk_repo "$M14D/p" || ! mk_mirror "$M14D/m"; then
+  fail_ "M14" "fixture setup failed"
+else
+  write_ledger_err "$M14D/p" "$(_mlib "$M14D/m")"; m14_ctl_rc=$WERR_RC
+  m14_ctl=$(grep -c 'command not found' "$WERR_OUT"); m14_ctl=$(_num "$m14_ctl")
+  m14_meta=$(_mutate "$M14D/m" '# BL-225-TOUCHED-DISK' '    adopt_touched_disk')
+  set -- $m14_meta; m14_sites=$1; m14_changed=$2; m14_parses=$3
+  write_ledger_err "$M14D/p" "$(_mlib "$M14D/m")"; m14_mut_rc=$WERR_RC
+  m14_mut=$(grep -c 'adopt_touched_disk: command not found' "$WERR_OUT"); m14_mut=$(_num "$m14_mut")
+  if [ "$m14_ctl" -eq 0 ] && [ "$m14_ctl_rc" -eq 0 ] && [ "$m14_mut" -eq 1 ] \
+     && [ "$m14_sites" -eq 1 ] && [ "$m14_changed" -eq 2 ] && [ "$m14_parses" -eq 1 ]; then
+    pass "M14: with the command -v guard excised from the touched-disk line the standalone write prints 'adopt_touched_disk: command not found' (rc $m14_mut_rc, unchanged — the exit code never saw it); the shipped control prints nothing — the guard is load-bearing"
+  else
+    fail_ "M14" "control_cnf=$m14_ctl (want 0) control_rc=$m14_ctl_rc (want 0) mutant_cnf=$m14_mut (want 1) mutant_rc=$m14_mut_rc sites=$m14_sites (want 1) changed_lines=$m14_changed (want 2) parses=$m14_parses (want 1)"
   fi
 fi
 

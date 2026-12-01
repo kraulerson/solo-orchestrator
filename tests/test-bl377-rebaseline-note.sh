@@ -39,7 +39,10 @@
 #       `# BL-377-REBASELINE-TESTDEBT` line → the B1 shape (no ledger) prints
 #       the note and the A1 shape does not (B1 would be red)
 # Every case first requires the `[OK] scripts/lib/tdd-classify.sh backfilled`
-# line, so "no note" is never a run that skipped the block (`## BL-147:`).
+# line, so "no note" is never a run that skipped the block (`## BL-147:`), and
+# every case asserts the remedy exists at the path the note would print
+# (<script dir>/lib/adopt/adopt-test-debt.sh) — a pointer to a missing file
+# is worse than no pointer.
 #
 # Hermetic: mktemp only; the mutants live in copies of scripts/ so lib/
 # resolves (upgrade-project.sh derives SCRIPT_DIR from its own location).
@@ -127,6 +130,12 @@ check_note() {
 $(tail -8 "$dir.out")"
     return
   fi
+  # The remedy the note points at must exist where the note says it is, for
+  # every script under test — a pointer to a file that is not there is worse
+  # than no pointer.
+  local sdir=""
+  sdir="$(cd "$(dirname "$script")" && pwd)"
+  [ -f "$sdir/lib/adopt/adopt-test-debt.sh" ] || bad="$bad [remedy target absent: $sdir/lib/adopt/adopt-test-debt.sh]"
   case "$expect" in
     yes)
       grep -qF -- "$NOTE_HEAD" "$dir.out" || bad="$bad [no note headline]"
