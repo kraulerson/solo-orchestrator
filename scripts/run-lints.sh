@@ -34,13 +34,21 @@
 #   plainly, after one absence line on stderr, below that. A killed lint prints
 #   `KILLED (limit Ns)  <name>` where PASS/FAIL would be, the summary counts it
 #   apart from "failed", and the sweep still exits 1. 2026-11-11 is why: an
-#   unattended harness's `sh` spun for 13 h with nothing watching.
+#   unattended harness's `sh` spun for 13 h with nothing watching. Ctrl-C stops
+#   the sweep (exit 130) and the running lint's sidecar ends it as
+#   launcher-gone; the kill ledger is pinned to <repo>/.claude/watchdog.jsonl
+#   (gitignored) unless CDF_WATCHDOG_LEDGER is set. Lint stderr is discarded,
+#   so a lint's own exit 124 cannot be told from a kill here; lints exit 0, 1
+#   or 2.
 #
 # EXIT STATUS
-#   0  every scanned lint passed
-#   1  at least one lint failed or was killed (each is named in the summary; the
-#      operator re-runs `bash scripts/<name>` to see the detail)
-#   2  SOIF_RUN_LIMIT is not a whole number of seconds above 0 (nothing ran)
+#   0    every scanned lint passed
+#   1    at least one lint failed or was killed (each is named in the summary;
+#        the operator re-runs `bash scripts/<name>` to see the detail)
+#   2    SOIF_RUN_LIMIT is not a whole number of seconds above 0, or has more
+#        than nine digits (nothing ran)
+#   130  interrupted: SIGINT reached the sweep, or the running lint's wrapper
+#        was signalled (the lint is ended by its sidecar)
 #
 # TESTABILITY
 #   An optional first argument overrides the lint directory (default: this
@@ -55,8 +63,26 @@
 
 set -uo pipefail
 
+# `## BL-374:` Ctrl-C. cdf_run_limited runs each lint in its own process group,
+# so a terminal SIGINT reaches this sweep and the lint's wrapper subshell
+# (which exits 130 by its own trap) but not the lint; bash reads that normal
+# exit 130 as "handled" and would sweep on, counting the lint FAIL and leaving
+# it running. The trap ends the sweep; the lint's sidecar then ends it as
+# launcher-gone within a few seconds. Its one line goes to fd 9, a copy of this
+# sweep's stderr: bash runs the pending trap at the next command boundary INSIDE
+# the wrapper call, whose `>/dev/null 2>&1` is still in force there, so `>&2`
+# would discard the line (measured on the aggregator's twin of this trap).
+exec 9>&2 || :
+trap 'echo "[INTERRUPTED] SIGINT reached run-lints — stopping; the watchdog ends the running lint as launcher-gone" >&9; exit 130' INT   # BL-374-LINTS-SIGINT-TRAP
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 LINT_DIR="${1:-$SCRIPT_DIR}"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# `## BL-374:` the watchdog's ledger row (one per kill) lands in the repo's
+# .claude/, which is gitignored, whatever the cwd — cwd-relative it is dropped
+# where no .claude/ exists and lands in ~/.claude/ from $HOME. A preset wins.
+export CDF_WATCHDOG_LEDGER="${CDF_WATCHDOG_LEDGER:-$REPO_ROOT/.claude/watchdog.jsonl}"   # BL-374-LINTS-LEDGER
 
 # The lints come from LINT_DIR; the wrapper always from this script's own lib/,
 # so a stub lint dir (tests) still runs under the real watchdog wiring.
@@ -83,7 +109,15 @@ for lint in "$LINT_DIR"/lint-*.sh; do
   total=$((total + 1))
   rc=0
   soif_run_limited "$SOIF_RUN_LIMIT" -- bash "$lint" >/dev/null 2>&1 || rc=$?   # BL-374-LINTS-CHILD
-  outcome="$(soif_run_limited_outcome "$rc" "$SOIF_RUN_LIMIT")"
+  # `## BL-374:` a signal to the lint's wrapper alone (exit 130/143) is not a
+  # lint failure: name it, stop, let the sidecar end the lint.
+  if [ "$SOIF_RUN_LIMITED_MODE" = present ]; then
+    case "$rc" in 130|143) printf 'INTERRUPTED (exit %s)  %s\n' "$rc" "$name"; echo "run-lints: the lint's watchdog wrapper was signalled; it ends the lint as launcher-gone. Stopping." >&2; exit 130 ;; esac   # BL-374-LINTS-INTERRUPTED
+  fi
+  # A kill, by name. Lint stderr is discarded above, so unlike the aggregator
+  # this sweep cannot tell a lint's own exit 124 from the watchdog's; lints
+  # exit 0, 1 or 2, never 124 or 125.
+  outcome="$(soif_run_limited_outcome "$rc" "$SOIF_RUN_LIMIT")"   # BL-374-LINTS-OUTCOME
   if [ "$rc" -eq 0 ]; then
     printf 'PASS  %s\n' "$name"
     passed=$((passed + 1))

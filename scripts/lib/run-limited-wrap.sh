@@ -29,8 +29,10 @@
 #
 # WHAT THIS FILE GIVES (it probes and prints its notice when sourced):
 #   SOIF_RUN_LIMIT             per-child limit in seconds, default 3600 (below);
-#                              a value that is not a whole number above 0
-#                              refuses the source (rc 2) before anything runs
+#                              a value that is not a whole number above 0, or
+#                              has more than nine digits (the Guardrails' own
+#                              bound), refuses the source (rc 2) before
+#                              anything runs
 #   SOIF_RUN_LIMITED_MODE      present | absent
 #   SOIF_RUN_LIMITED_WHY       the absence reason, else empty
 #   soif_run_limited LIMIT -- CMD [ARGS...]
@@ -41,6 +43,16 @@
 #                              in present mode only, else empty: a runner never
 #                              folds a kill into "failed", and never calls a
 #                              child's own 124 a kill when nothing could kill it
+#
+# CTRL-C IS THE CALLER'S. cdf_run_limited runs each child in its own process
+# group, so a terminal SIGINT reaches the runner and the wrapper subshell
+# (which exits 130 by its own trap) but not the child; bash treats a foreground
+# command that exited normally with 130 as "it handled the signal" and runs
+# on. A runner that loops over soif_run_limited must therefore `trap 'exit 130'
+# INT` itself (the orphan's sidecar then ends it as launcher-gone within a few
+# seconds) and must treat rc 130/143 in present mode as INTERRUPTED, never as
+# a child failure. Both runners here do (their SIGINT-TRAP and INTERRUPTED
+# lines); tests/test-bl374-run-limited-wiring.sh I1-I4 pin it.
 #
 # THE DEFAULT, 3600 s. `## BL-350:` measured the unit lane: its longest single
 # suite is tests/test-bl132-sast-index-scan.sh at 375 s and a leg of about
@@ -88,6 +100,10 @@ SOIF_RUN_LIMIT="${SOIF_RUN_LIMIT:-3600}"   # BL-374-LIMIT-DEFAULT
 case "$SOIF_RUN_LIMIT" in
   ''|*[!0-9]*|0) echo "run-limited-wrap: SOIF_RUN_LIMIT must be a whole number of seconds above 0, got '$SOIF_RUN_LIMIT'; nothing was run" >&2; return 2 ;;   # BL-374-LIMIT-VALID
 esac
+# cdf_run_limited refuses a LIMIT of more than nine digits (rc 2, nothing runs)
+# — refused here instead, where the message is not discarded with a lint's
+# stderr and every child would otherwise read as FAIL.
+[ "${#SOIF_RUN_LIMIT}" -le 9 ] || { echo "run-limited-wrap: SOIF_RUN_LIMIT is too large: '$SOIF_RUN_LIMIT' (at most nine digits, the Guardrails' own bound); nothing was run" >&2; return 2; }   # BL-374-LIMIT-DIGITS
 
 SOIF_RUN_LIMITED_MODE="absent"
 SOIF_RUN_LIMITED_WHY=""
@@ -105,8 +121,13 @@ _soif_rlw_probe() {
   SOIF_RUN_LIMITED_VERSION="$ver"
   [ "$(soif_gr_xyz_cmp "$ver" "$SOIF_RUN_LIMITED_MIN")" != lt ] || { SOIF_RUN_LIMITED_WHY="the Development Guardrails clone at $clone is $ver, and scripts/run-limited.sh arrived in $SOIF_RUN_LIMITED_MIN"; return 0; }   # BL-374-WRAP-VERSION-BELOW
   [ -f "$f" ] || { SOIF_RUN_LIMITED_WHY="the Development Guardrails clone at $clone is $ver but has no scripts/run-limited.sh"; return 0; }   # BL-374-WRAP-FILE
+  # Probed in a subshell first: a file that does not parse, or that exits when
+  # sourced, is refused here instead of ending the runner mid-source; the real
+  # source follows only when the probe came back with cdf_run_limited defined.
   # shellcheck source=/dev/null
-  { . "$f" && command -v cdf_run_limited >/dev/null 2>&1; } || { SOIF_RUN_LIMITED_WHY="$f could not be sourced, or defines no cdf_run_limited"; return 0; }   # BL-374-WRAP-SOURCE
+  [ "$( ( . "$f" >/dev/null 2>&1 && command -v cdf_run_limited >/dev/null 2>&1 && echo ok ) 2>/dev/null )" = ok ] || { SOIF_RUN_LIMITED_WHY="$f could not be sourced, or defines no cdf_run_limited"; return 0; }   # BL-374-WRAP-SOURCE
+  # shellcheck source=/dev/null
+  . "$f"
   SOIF_RUN_LIMITED_MODE="present"   # BL-374-WRAP-PRESENT
 }
 
@@ -141,7 +162,13 @@ soif_run_limited() {
 }
 
 # soif_run_limited_outcome RC [LIMIT] — the watchdog's exit codes by name, in
-# present mode only; empty for everything else (a child's own rc).
+# present mode only; empty for everything else (a child's own rc). The name is
+# a CLAIM the runner confirms before it calls a kill a kill: a child can exit
+# 124 or 125 on its own (twelve Solo suites exit with a failure COUNT), and
+# cdf_run_limited passes that rc through unchanged. The proof is the sidecar's
+# `[WATCHDOG] KILLED reason=` line in the child's captured stderr —
+# run_child_suite requires it (its KILL-EVIDENCE line); run-lints cannot, since
+# it discards lint stderr, and lints exit 0, 1 or 2, never 124 or 125.
 soif_run_limited_outcome() {
   local rc="${1:-}" limit="${2:-$SOIF_RUN_LIMIT}"
   [ "$SOIF_RUN_LIMITED_MODE" = present ] || { echo ""; return 0; }   # BL-374-WRAP-NAME-MODE

@@ -1,6 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# `## BL-374:` Ctrl-C. cdf_run_limited runs each child in its own process
+# group, so a terminal SIGINT reaches this runner and the child's wrapper
+# subshell — which exits 130 by its own trap — but not the child. Bash reads a
+# foreground command that exited normally with 130 as "it handled the signal"
+# and runs on; without this trap an interrupted child was counted as a plain
+# FAIL, left running (its sidecar watches this runner, still alive) and the
+# next child started. The trap ends the run; the orphan's sidecar then sees
+# its launcher gone and ends it within a few seconds. Its one line goes to fd
+# 9, a copy of this runner's stderr: bash runs the pending trap at the next
+# command boundary INSIDE the wrapper call, whose `> "$SUITE_CHILD_LOG" 2>&1`
+# is still in force there, so `>&2` would land the line in the child's log
+# (measured). `|| :` keeps a runner whose stderr is closed from dying here.
+exec 9>&2 || :
+trap 'echo "[INTERRUPTED] SIGINT reached the runner — stopping; the watchdog ends the running child as launcher-gone" >&9; exit 130' INT   # BL-374-AGG-SIGINT-TRAP
+
 # Solo Orchestrator — Full New-Project Test Suite
 # Tests the complete init flow across all platform/language/track combinations
 # from a normal technical user's standpoint.
@@ -17,6 +32,11 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_DIR=$(mktemp -d)
+
+# `## BL-374:` the watchdog's ledger row (one per kill) lands in THIS repo's
+# .claude/, which is gitignored, whatever the cwd — cwd-relative it is dropped
+# where no .claude/ exists and lands in ~/.claude/ from $HOME. A preset wins.
+export CDF_WATCHDOG_LEDGER="${CDF_WATCHDOG_LEDGER:-$SCRIPT_DIR/.claude/watchdog.jsonl}"   # BL-374-AGG-LEDGER
 
 # BL-096-CDF-PREFLIGHT (F9): report an absent ~/.claude-dev-framework AT
 # ENTRY with the exact clone line — previously a fresh host failed DEEP in
@@ -160,10 +180,18 @@ run_child_suite() {
     return 0
   fi
 
-  # `## BL-374:` 124 and 125 are the watchdog's, named as such; the replay below
-  # then ends with its `[WATCHDOG] KILLED reason=…` line, which the child log
-  # holds because the sidecar's stderr followed the redirect above.
-  outcome="$(soif_run_limited_outcome "$rc" "$SOIF_RUN_LIMIT")"
+  # `## BL-374:` a signal to the child's wrapper alone (its INT/TERM traps exit
+  # 130/143) is not a child failure: say so, stop, let the sidecar end the child.
+  if [ "$SOIF_RUN_LIMITED_MODE" = present ]; then
+    case "$rc" in 130|143) echo "  [INTERRUPTED] $rel — the child's watchdog wrapper was signalled (exit $rc); it ends the child as launcher-gone. Stopping." >&2; exit 130 ;; esac   # BL-374-AGG-INTERRUPTED
+  fi
+
+  # `## BL-374:` 124 and 125 are the watchdog's only when its sidecar said so in
+  # the child's captured stderr (it followed the redirect above) — a child can
+  # exit 124 on its own, and twelve suites exit with a failure COUNT. The replay
+  # below then ends with that `[WATCHDOG] KILLED reason=…` line.
+  outcome="$(soif_run_limited_outcome "$rc" "$SOIF_RUN_LIMIT")"   # BL-374-AGG-OUTCOME
+  [ -z "$outcome" ] || grep -q '\[WATCHDOG\] KILLED reason=' "$SUITE_CHILD_LOG" || { outcome=""; fail_label="$fail_label (exit $rc, not the watchdog's)"; }   # BL-374-AGG-KILL-EVIDENCE
   if [ -n "$outcome" ]; then
     killed "$fail_label — $outcome"   # BL-374-AGG-NAMED
   else
@@ -3655,7 +3683,11 @@ echo ""
 echo -e "${BOLD}Results:${NC}"
 echo -e "  ${GREEN}PASS: $PASS${NC}"
 echo -e "  ${RED}FAIL: $FAIL${NC}"
-echo -e "  ${RED}KILLED: $KILLED${NC} (children the watchdog ended: exit 124 at the ${SOIF_RUN_LIMIT}s limit, 125 launcher gone)"   # BL-374-AGG-TALLY
+# `## BL-374:` the watchdog's count is shown only where a watchdog ran; in
+# absent mode the summary reads exactly as before.
+if [ "$SOIF_RUN_LIMITED_MODE" = present ]; then
+  echo -e "  ${RED}KILLED: $KILLED${NC} (children the watchdog ended: exit 124 at the ${SOIF_RUN_LIMIT}s limit, 125 launcher gone)"   # BL-374-AGG-TALLY
+fi
 echo -e "  ${YELLOW}WARN: $WARN${NC}"
 echo -e "  Total: $((PASS + FAIL + WARN + KILLED))"
 echo ""
@@ -3663,7 +3695,11 @@ echo ""
 if [ $((FAIL + KILLED)) -eq 0 ]; then
   echo -e "${GREEN}${BOLD}ALL TESTS PASSED${NC}"
 else
-  echo -e "${RED}${BOLD}$FAIL FAILURE(S) DETECTED, $KILLED KILLED BY THE WATCHDOG${NC}"
+  if [ "$SOIF_RUN_LIMITED_MODE" = present ]; then
+    echo -e "${RED}${BOLD}$FAIL FAILURE(S) DETECTED, $KILLED KILLED BY THE WATCHDOG${NC}"
+  else
+    echo -e "${RED}${BOLD}$FAIL FAILURE(S) DETECTED${NC}"
+  fi
   if [ $FAIL -gt 0 ]; then
     echo ""
     echo "Failures:"

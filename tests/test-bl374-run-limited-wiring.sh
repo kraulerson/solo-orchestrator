@@ -21,9 +21,10 @@
 #             from the pinned CI fixture (SOIF_TEST_CDF_FIXTURE) or, with none,
 #             the clone in HOME — read, never written. These prove the chain end
 #             to end: a child that outlives a 2 s limit is killed WITH its
-#             grandchild, rc 124 reaches the tally by name, stdin passes through.
-#             Below 4.6.0 (the CI pin is CDF 4.4.1 today) they SKIP BY NAME and
-#             are counted; a skip is not a pass and the tally says so.
+#             grandchild, rc 124 reaches the tally by name, stdin passes through,
+#             and a SIGINT to the runner stops the run and ends the running
+#             child. Below 4.6.0 (the CI pin is CDF 4.4.1 today) they SKIP BY
+#             NAME and are counted; a skip is not a pass and the tally says so.
 #
 #   W1  present (4.6.0 + file): notice names the version; mode present; the
 #       limit given reaches cdf_run_limited; a child's rc is propagated
@@ -34,24 +35,43 @@
 #   W4  clone at 4.5.0 → the absence line names 4.5.0 and 4.6.0; stand-in unused
 #   W5  4.6.0 without scripts/run-limited.sh → the absence line names the file
 #   W6  a directory with no FRAMEWORK_VERSION (CI's BL-344 stand-in) → named
-#   W7  SOIF_RUN_LIMIT: default 3600; honoured; a non-number refuses (rc 2)
+#   W7  SOIF_RUN_LIMIT: default 3600; honoured; a non-number, 0 and a value of
+#       more than nine digits (the Guardrails' own bound) refuse (rc 2)
+#   W8  4.6.0 whose scripts/run-limited.sh does not parse, or exits when
+#       sourced → the "could not be sourced" absence line; the runner survives
 #   L1  run-lints: a killed lint is printed by name as KILLED (limit Ns), the
 #       sweep continues, the summary counts it separately, rc 1
 #   L2  run-lints: SOIF_RUN_LIMIT reaches every lint's cdf_run_limited call
 #   L3  run-lints: killed alone (nothing failed) is still rc 1
 #   L4  run-lints with no clone: one absence line, lints run plainly
+#   L5  run-lints with SOIF_RUN_LIMIT=abc: rc 2, no lint ran
+#   L6  run-lints pins the ledger to <repo>/.claude/watchdog.jsonl unless set
 #   A1  aggregator slice: a killed child → [KILLED] <label> — KILLED (limit Ns);
 #       PASS/FAIL siblings unchanged; KILLED counted apart from FAIL; exit
-#       FAIL+KILLED; the replay header names exit 124
+#       FAIL+KILLED; the replay header names exit 124; with SOIF_RUN_LIMIT=42
+#       the name says 42s
 #   A2  the real aggregator's summary and exit carry the KILLED count (static)
+#   A3  the slice pins the ledger to <root>/.claude/watchdog.jsonl unless set
+#   A4  the slice with SOIF_RUN_LIMIT=abc: rc 2, no child ran
+#   A5  a child's OWN exit 124 is a FAIL "(exit 124, not the watchdog's)", not
+#       a kill: the kill needs the `[WATCHDOG] KILLED reason=` line in its log
+#   A6  the real SUMMARY section: no KILLED text in absent mode; KILLED: N and
+#       the "Killed by the watchdog" block in present mode; exit FAIL+KILLED
 #   V1  live: a child + grandchild outliving a 2 s limit is killed as a tree;
 #       rc 124; the [WATCHDOG] KILLED line and a ledger row say reason=limit
 #   V2  live: stdin passes through and a normal rc (7) is propagated unchanged
 #   V3  live: run-lints kills a hanging lint (grandchild too) and names it
 #   V4  live: the aggregator slice kills a hanging child, replays the
 #       [WATCHDOG] line, and the sibling after it still runs
-#   M1-M10 mutation proofs: each `# BL-374-*` decision line neutered on a COPY
-#       turns its case red; every mutation is asserted to have landed
+#   I1  live: SIGINT to the aggregator's process group (Ctrl-C's shape) → the
+#       run stops with rc 130 within seconds, the running child is ended as
+#       launcher-gone, no FAIL line for it, the next child never starts
+#   I2  live: SIGINT to the child's wrapper subshell alone → same stop, named
+#   I3  live: I1 for scripts/run-lints.sh
+#   I4  live: I2 for scripts/run-lints.sh
+#   M1-M20, MI1-MI5 mutation proofs: each `# BL-374-*` decision line neutered
+#       or weakened on a COPY turns its case red; every mutation is asserted
+#       to have landed
 #
 # Hermetic: no init.sh, no network, nothing under HOME is written; the ledger
 # goes to scratch (CDF_WATCHDOG_LEDGER). REGISTRATION: BOTH lists. bash-3.2 safe.
@@ -86,15 +106,21 @@ export CDF_WATCHDOG_LEDGER="$T/ledger.jsonl"
 # Fixtures
 # ---------------------------------------------------------------
 
-# mk_standin DIR VERSION [nofile] — a stand-in Guardrails clone: FRAMEWORK_VERSION
-# and (unless nofile) a scripts/run-limited.sh whose cdf_run_limited appends the
-# LIMIT it was given to $STANDIN_LOG, returns $STANDIN_KILL_RC (124) for a
-# command naming $STANDIN_KILL_TOKEN, and otherwise runs the command. It tests
-# Solo's wiring, not the Guardrails' kill — the live cases do that.
+# mk_standin DIR VERSION [nofile|syntax|exits] — a stand-in Guardrails clone:
+# FRAMEWORK_VERSION and a scripts/run-limited.sh whose cdf_run_limited appends
+# the LIMIT it was given to $STANDIN_LOG, prints the watchdog's own KILLED line
+# to stderr and returns $STANDIN_KILL_RC (124) for a command naming
+# $STANDIN_KILL_TOKEN, and otherwise runs the command. It tests Solo's wiring,
+# not the Guardrails' kill — the live cases do that. `nofile` omits the script;
+# `syntax` makes it unparseable; `exits` makes it exit when sourced.
 mk_standin() {
   mkdir -p "$1/scripts" || return 1
   printf '%s\n' "$2" > "$1/FRAMEWORK_VERSION" || return 1
-  [ "${3:-}" = nofile ] && return 0
+  case "${3:-}" in
+    nofile) return 0 ;;
+    syntax) printf 'if then fi\n' > "$1/scripts/run-limited.sh"; return 0 ;;
+    exits)  printf 'exit 0\n' > "$1/scripts/run-limited.sh"; return 0 ;;
+  esac
   cat > "$1/scripts/run-limited.sh" <<'SH'
 # stand-in for the Guardrails' scripts/run-limited.sh (tests/test-bl374-run-limited-wiring.sh)
 cdf_run_limited() {
@@ -123,6 +149,12 @@ sleep 300
 SH
 }
 
+# mk_sleeper FILE TAG — records its own pid as $HANG_DIR/TAG.pid, then becomes
+# `sleep 20` (exec: one process, so the recorded pid IS the sleeper).
+mk_sleeper() {
+  printf '%s\n' '#!/usr/bin/env bash' "echo \$\$ > \"\${HANG_DIR:?HANG_DIR unset}/$2.pid\"" 'exec sleep 20' > "$1"
+}
+
 # gc_state DIR — dead | alive | unrecorded for the grandchild mk_hang recorded
 # in DIR; a survivor is ended so nothing outlives the suite.
 gc_state() {
@@ -131,6 +163,20 @@ gc_state() {
   [ -n "$p" ] || { echo unrecorded; return 0; }
   sleep 1
   if kill -0 "$p" 2>/dev/null; then kill -9 "$p" 2>/dev/null; echo alive; else echo dead; fi
+}
+
+# pids_state DIR TAG... — dead when every TAG.pid in DIR names a dead process (a
+# missing file counts as dead: that sleeper never started); else alive:<pids>,
+# and the survivors are ended so nothing outlives the suite.
+pids_state() {
+  local d="$1" t="" p="" alive=""
+  shift
+  for t in "$@"; do
+    p="$(cat "$d/$t.pid" 2>/dev/null || :)"
+    [ -n "$p" ] || continue
+    if kill -0 "$p" 2>/dev/null; then alive="$alive $p"; kill -9 "$p" 2>/dev/null; fi
+  done
+  if [ -z "$alive" ]; then echo dead; else echo "alive:$alive"; fi
 }
 
 # with_wrap CLONE SNIPPET — a fresh bash with CDF_HOME=CLONE that sources the
@@ -160,14 +206,16 @@ mk_lints_copy() {
   cp "$2" "$1/scripts/run-lints.sh" && cp "$3" "$1/scripts/lib/run-limited-wrap.sh" && cp "$GR" "$1/scripts/lib/guardrails.sh"
 }
 
-# build_slice ROOT AGG_FILE WRAP_FILE — ROOT/tests/driver.sh is AGG_FILE from
-# line 1 through # BL-184-CHILD-EVIDENCE-END (the shipped run_child_suite, as
-# tests/test-bl184-child-suite-evidence.sh slices it) plus a driver body; the
-# wrapper and guardrails.sh are planted under ROOT/scripts/lib and the CDF
-# preflight is stubbed. Children: one the stand-in kills by name (passes when
-# run plainly), one green, one red.
+# build_slice ROOT AGG_FILE WRAP_FILE CHILD... — ROOT/tests/driver.sh is AGG_FILE
+# from line 1 through # BL-184-CHILD-EVIDENCE-END (the shipped run_child_suite,
+# as tests/test-bl184-child-suite-evidence.sh slices it) plus a driver body that
+# runs each CHILD (a script name under ROOT/tests the caller writes) with the
+# pass-label CHILD-PASSLABEL, prints DRIVER-END with the three counts and exits
+# FAIL+KILLED. The wrapper and guardrails.sh are planted under ROOT/scripts/lib
+# and the CDF preflight is stubbed.
 build_slice() {
-  local root="$1" agg="$2" wrap="$3"
+  local root="$1" agg="$2" wrap="$3" c=""
+  shift 3
   mkdir -p "$root/tests" "$root/scripts/lib" || return 1
   printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$root/scripts/check-cdf-preflight.sh"
   cp "$wrap" "$root/scripts/lib/run-limited-wrap.sh" && cp "$GR" "$root/scripts/lib/guardrails.sh" || return 1
@@ -176,18 +224,81 @@ build_slice() {
   {
     echo ''
     echo 'section "BL-374 driver"'
-    echo 'run_child_suite "tests/child-kill.sh" "KILL-PASSLABEL"'
-    echo 'run_child_suite "tests/child-ok.sh" "OK-PASSLABEL"'
-    echo 'run_child_suite "tests/child-red.sh" "RED-PASSLABEL"'
+    for c in "$@"; do echo "run_child_suite \"tests/$c.sh\" \"$c-PASSLABEL\""; done
     echo 'echo "DRIVER-END PASS=$PASS FAIL=$FAIL KILLED=$KILLED"'
     echo 'rm -rf "$TEST_DIR"'
     echo 'rm -f "$SUITE_CHILD_LOG"'
     echo 'exit $((FAIL + KILLED))'
   } >> "$root/tests/driver.sh"
-  printf '%s\n' '#!/usr/bin/env bash' 'echo "kill child ran plainly"' 'exit 0' > "$root/tests/child-kill.sh"
-  printf '%s\n' '#!/usr/bin/env bash' 'echo ok' 'exit 0' > "$root/tests/child-ok.sh"
-  printf '%s\n' '#!/usr/bin/env bash' 'echo "  [FAIL] R1: RED-CASE"' 'exit 1' > "$root/tests/child-red.sh"
 }
+
+# std_children ROOT — child-kill (passes when run plainly; the stand-in returns
+# 124 for it by name), child-ok, child-red.
+std_children() {
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "kill child ran plainly"' 'exit 0' > "$1/tests/child-kill.sh"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo ok' 'exit 0' > "$1/tests/child-ok.sh"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "  [FAIL] R1: RED-CASE"' 'exit 1' > "$1/tests/child-red.sh"
+}
+
+# summary_run AGG_FILE MODE KILLED FAIL ROWS — runs AGG_FILE's real SUMMARY
+# section (from `section "TEST SUMMARY"` to the end) with those counts and
+# RESULTS rows; prints its output and a final RC=<rc> line.
+summary_run() {
+  local agg="$1" mode="$2" k="$3" f="$4" rows="$5" s=""
+  s="$T/summary-$mode-$k-$f.sh"
+  {
+    echo 'set -uo pipefail'
+    echo "PASS=2; FAIL=$f; KILLED=$k; WARN=0; RESULTS=\"$rows\""
+    echo "SOIF_RUN_LIMITED_MODE=$mode; SOIF_RUN_LIMIT=3600"
+    echo "RED=''; GREEN=''; YELLOW=''; CYAN=''; BOLD=''; NC=''"
+    echo 'section() { :; }'
+    echo 'TEST_DIR="$(mktemp -d)"; SUITE_CHILD_LOG="$(mktemp)"'
+    sed -n '/^section "TEST SUMMARY"/,$p' "$agg"
+  } > "$s"
+  bash "$s" 2>&1; echo "RC=$?"
+}
+
+# sig_scenario KIND RUNNER_CMD... — KIND `group`: SIGINT to the runner's whole
+# process group, Ctrl-C's shape (the runner and the wrapper subshell get it; the
+# child and its sidecar, in groups of their own, do not). KIND `subshell`:
+# SIGINT to the wrapper subshell alone. Starts RUNNER_CMD in its own process
+# group with stdout+stderr in $SIG_OUT, gives the first child 2 s to be running,
+# signals, then waits up to 8 s for the runner to exit. Sets SIG_PID, SIG_RC
+# (the runner's rc, `running` when it did not exit in time) and SIG_ELAPSED.
+sig_scenario() {
+  local kind="$1" sub="" i=0
+  shift
+  set -m
+  "$@" > "$SIG_OUT" 2>&1 < /dev/null &
+  SIG_PID=$!
+  set +m
+  sleep 2
+  if [ "$kind" = subshell ]; then
+    sub="$(ps -Ao pid=,ppid= | awk -v p="$SIG_PID" '$2==p{print $1}')"
+    if [ "$(printf '%s\n' "$sub" | grep -c .)" != 1 ]; then
+      SIG_RC="no-single-subshell:$(printf '%s' "$sub" | tr '\n' ',')"; SIG_ELAPSED=0
+      sig_cleanup; return 0
+    fi
+    kill -INT "$sub" 2>/dev/null
+  else
+    kill -INT -- "-$SIG_PID" 2>/dev/null
+  fi
+  SIG_RC=running
+  i=0
+  while [ "$i" -lt 8 ]; do
+    if ! kill -0 "$SIG_PID" 2>/dev/null; then wait "$SIG_PID" 2>/dev/null; SIG_RC=$?; break; fi
+    sleep 1; i=$((i + 1))
+  done
+  SIG_ELAPSED=$i
+}
+# sig_cleanup — ends a runner a mutant left running (TERM to its group; its
+# sidecars then end the children as launcher-gone) and waits for it.
+sig_cleanup() {
+  kill -TERM -- "-$SIG_PID" 2>/dev/null
+  wait "$SIG_PID" 2>/dev/null || :
+  sleep 4
+}
+SIG_OUT=""; SIG_PID=""; SIG_RC=""; SIG_ELAPSED=0
 
 # mutate SRC DEST MARKER REPLACEMENT — DEST is SRC with the ONE line carrying
 # MARKER replaced by REPLACEMENT. Refuses (1) when MARKER is not on exactly one
@@ -225,6 +336,8 @@ fi
 mk_standin "$T/c460" 4.6.0 || { echo "  [FAIL] setup — cannot build the stand-in clone"; echo ""; echo "Results: 0 passed, 1 failed"; exit 1; }
 mk_standin "$T/c450" 4.5.0
 mk_standin "$T/c460nf" 4.6.0 nofile
+mk_standin "$T/c460syn" 4.6.0 syntax
+mk_standin "$T/c460exit" 4.6.0 exits
 mkdir -p "$T/planted" && printf 'Not the Guardrails.\n' > "$T/planted/BL344-PLANTED"
 
 # ---------------------------------------------------------------
@@ -325,6 +438,28 @@ if [ "$rc" = 2 ] && printf '%s\n' "$out" | grep -q 'SOIF_RUN_LIMIT' && ! printf 
 else
   fail_ "W7 validated" "rc=$rc rc0=$rc0 out=$(printf '%s' "$out" | tr '\n' '|')"
 fi
+rc=0; out="$(SOIF_RUN_LIMIT=1234567890 with_wrap "$T/c460" 'echo "reached"')" || rc=$?
+if [ "$rc" = 2 ] && printf '%s\n' "$out" | grep -q 'SOIF_RUN_LIMIT.*too large' && ! printf '%s\n' "$out" | grep -q '^reached$'; then
+  pass "W7: SOIF_RUN_LIMIT=1234567890 (ten digits, which the Guardrails reject) refuses with rc 2 before anything runs"
+else
+  fail_ "W7 digits" "rc=$rc out=$(printf '%s' "$out" | tr '\n' '|')"
+fi
+
+echo "=== W8: 4.6.0 whose run-limited.sh does not parse, or exits when sourced ==="
+out="$(with_wrap "$T/c460syn" 'soif_run_limited 5 -- sh -c "exit 4"; echo "rc=$?"')"
+if printf '%s\n' "$out" | grep -q '^\[WATCHDOG\] absent: .*could not be sourced, or defines no cdf_run_limited' \
+   && printf '%s\n' "$out" | grep -q '^rc=4$'; then
+  pass "W8: an unparseable run-limited.sh → the unsourceable absence line; child ran, rc 4 kept"
+else
+  fail_ "W8 syntax" "out=$(printf '%s' "$out" | tr '\n' '|')"
+fi
+out="$(with_wrap "$T/c460exit" 'soif_run_limited 5 -- sh -c "exit 4"; echo "rc=$?"')"
+if printf '%s\n' "$out" | grep -q '^\[WATCHDOG\] absent: .*could not be sourced, or defines no cdf_run_limited' \
+   && printf '%s\n' "$out" | grep -q '^rc=4$'; then
+  pass "W8: a run-limited.sh that exits when sourced → the same absence line; the runner survived"
+else
+  fail_ "W8 exits" "out=$(printf '%s' "$out" | tr '\n' '|')"
+fi
 
 # ---------------------------------------------------------------
 # L — scripts/run-lints.sh over a scratch lint dir, stand-in clone
@@ -383,15 +518,38 @@ else
   fail_ "L4" "rc=$rc out=$(printf '%s' "$out" | tr '\n' '|')"
 fi
 
+echo "=== L5: SOIF_RUN_LIMIT=abc — rc 2, no lint ran ==="
+export STANDIN_LOG="$T/l5.log"
+rc=0; out="$(SOIF_RUN_LIMIT=abc CDF_HOME="$T/c460" bash "$LINTS" "$T/lints" 2>&1)" || rc=$?
+if [ "$rc" = 2 ] && printf '%s\n' "$out" | grep -q 'SOIF_RUN_LIMIT' \
+   && ! printf '%s\n' "$out" | grep -qE '^(PASS|FAIL|KILLED)' && [ ! -f "$STANDIN_LOG" ]; then
+  pass "L5: a bad limit refuses the whole sweep with rc 2 — no PASS/FAIL/KILLED line, nothing ran"
+else
+  fail_ "L5" "rc=$rc out=$(printf '%s' "$out" | tr '\n' '|')"
+fi
+
+echo "=== L6: the ledger is pinned to <repo>/.claude/watchdog.jsonl unless set ==="
+mkdir -p "$T/lints-env" "$T/l6" && printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${CDF_WATCHDOG_LEDGER:-UNSET}" > "${HANG_DIR:?}/ledger-seen"\nexit 0\n' > "$T/lints-env/lint-aaa-env.sh"
+export STANDIN_LOG="$T/l6.log"
+rc=0; CDF_WATCHDOG_LEDGER= CDF_HOME="$T/c460" HANG_DIR="$T/l6" bash "$LINTS" "$T/lints-env" >/dev/null 2>&1 || rc=$?
+seen="$(cat "$T/l6/ledger-seen" 2>/dev/null || echo MISSING)"
+rc2=0; CDF_WATCHDOG_LEDGER="$T/own.jsonl" CDF_HOME="$T/c460" HANG_DIR="$T/l6" bash "$LINTS" "$T/lints-env" >/dev/null 2>&1 || rc2=$?
+seen2="$(cat "$T/l6/ledger-seen" 2>/dev/null || echo MISSING)"
+if [ "$rc" = 0 ] && [ "$seen" = "$REPO_ROOT/.claude/watchdog.jsonl" ] && [ "$rc2" = 0 ] && [ "$seen2" = "$T/own.jsonl" ]; then
+  pass "L6: unset → $REPO_ROOT/.claude/watchdog.jsonl; a preset CDF_WATCHDOG_LEDGER is kept"
+else
+  fail_ "L6" "rc=$rc seen=$seen rc2=$rc2 seen2=$seen2"
+fi
+
 # ---------------------------------------------------------------
 # A — the aggregator's run_child_suite, sliced like BL-184 does
 # ---------------------------------------------------------------
 echo "=== A1: a killed child is [KILLED] by name, counted apart, exit FAIL+KILLED ==="
-if build_slice "$T/a1" "$AGG" "$WRAP"; then
+if build_slice "$T/a1" "$AGG" "$WRAP" child-kill child-ok child-red && std_children "$T/a1"; then
   export STANDIN_LOG="$T/a1.log"
   rc=0; STANDIN_KILL_TOKEN=child-kill CDF_HOME="$T/c460" HANG_DIR="$T/a1" bash "$T/a1/tests/driver.sh" > "$T/a1/out" 2>&1 || rc=$?
   if grep -q '^  \[KILLED\] tests/child-kill\.sh FAILED (run for details) — KILLED (limit 3600s)$' "$T/a1/out" \
-     && grep -q '^  \[PASS\] OK-PASSLABEL$' "$T/a1/out" \
+     && grep -q '^  \[PASS\] child-ok-PASSLABEL$' "$T/a1/out" \
      && grep -q '^  \[FAIL\] tests/child-red\.sh FAILED (run for details)$' "$T/a1/out" \
      && grep -q 'captured output BEGIN: tests/child-kill\.sh (exit 124)' "$T/a1/out" \
      && grep -q '^DRIVER-END PASS=1 FAIL=1 KILLED=1$' "$T/a1/out" \
@@ -406,6 +564,13 @@ if build_slice "$T/a1" "$AGG" "$WRAP"; then
   else
     fail_ "A1 plumbing" "log=$(cat "$STANDIN_LOG" 2>/dev/null | tr '\n' ',')"
   fi
+  export STANDIN_LOG="$T/a1b.log"
+  rc=0; SOIF_RUN_LIMIT=42 STANDIN_KILL_TOKEN=child-kill CDF_HOME="$T/c460" HANG_DIR="$T/a1" bash "$T/a1/tests/driver.sh" > "$T/a1/out42" 2>&1 || rc=$?
+  if grep -q '^  \[KILLED\] tests/child-kill\.sh FAILED (run for details) — KILLED (limit 42s)$' "$T/a1/out42" && [ "$(sort -u "$STANDIN_LOG" 2>/dev/null | tr '\n' ',')" = "42," ]; then
+    pass "A1: with SOIF_RUN_LIMIT=42 the KILLED line says 42s and 42 reached every call"
+  else
+    fail_ "A1 limit 42" "rc=$rc log=$(cat "$STANDIN_LOG" 2>/dev/null | tr '\n' ',') out=$(tr '\n' '|' < "$T/a1/out42")"
+  fi
 else
   fail_ "A1" "could not build the aggregator slice (run_child_suite or the # BL-184-CHILD-EVIDENCE-END marker moved)"
 fi
@@ -416,6 +581,82 @@ if grep -q 'BL-374-AGG-TALLY' "$AGG" && grep -qE '^exit \$\(\(FAIL \+ KILLED\)\)
   pass "A2: KILLED=0, the wrapper sourced, the KILLED tally line and exit \$((FAIL + KILLED)) are in the real aggregator"
 else
   fail_ "A2" "one of: KILLED=0 init, the wrapper's source line, # BL-374-AGG-TALLY, 'exit \$((FAIL + KILLED))   # BL-374-AGG-EXIT' is missing from tests/full-project-test-suite.sh"
+fi
+
+echo "=== A3: the slice pins the ledger to <root>/.claude/watchdog.jsonl unless set ==="
+if build_slice "$T/a3" "$AGG" "$WRAP" child-env; then
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${CDF_WATCHDOG_LEDGER:-UNSET}" > "${HANG_DIR:?}/ledger-seen"\nexit 0\n' > "$T/a3/tests/child-env.sh"
+  export STANDIN_LOG="$T/a3.log"
+  rc=0; CDF_WATCHDOG_LEDGER= CDF_HOME="$T/c460" HANG_DIR="$T/a3" bash "$T/a3/tests/driver.sh" > "$T/a3/out" 2>&1 || rc=$?
+  seen="$(cat "$T/a3/ledger-seen" 2>/dev/null || echo MISSING)"
+  rc2=0; CDF_WATCHDOG_LEDGER="$T/own.jsonl" CDF_HOME="$T/c460" HANG_DIR="$T/a3" bash "$T/a3/tests/driver.sh" > "$T/a3/out2" 2>&1 || rc2=$?
+  seen2="$(cat "$T/a3/ledger-seen" 2>/dev/null || echo MISSING)"
+  if [ "$rc" = 0 ] && [ "$seen" = "$T/a3/.claude/watchdog.jsonl" ] && [ "$rc2" = 0 ] && [ "$seen2" = "$T/own.jsonl" ]; then
+    pass "A3: unset → <root>/.claude/watchdog.jsonl; a preset CDF_WATCHDOG_LEDGER is kept"
+  else
+    fail_ "A3" "rc=$rc seen=$seen rc2=$rc2 seen2=$seen2 out=$(tr '\n' '|' < "$T/a3/out")"
+  fi
+else
+  fail_ "A3" "could not build the aggregator slice"
+fi
+
+echo "=== A4: the slice with SOIF_RUN_LIMIT=abc — rc 2, no child ran ==="
+if build_slice "$T/a4" "$AGG" "$WRAP" child-ok child-red && std_children "$T/a4"; then
+  export STANDIN_LOG="$T/a4.log"
+  rc=0; SOIF_RUN_LIMIT=abc CDF_HOME="$T/c460" HANG_DIR="$T/a4" bash "$T/a4/tests/driver.sh" > "$T/a4/out" 2>&1 || rc=$?
+  if [ "$rc" = 2 ] && grep -q 'SOIF_RUN_LIMIT' "$T/a4/out" && ! grep -qE '\[(PASS|FAIL|KILLED)\]|DRIVER-END' "$T/a4/out" && [ ! -f "$STANDIN_LOG" ]; then
+    pass "A4: a bad limit refuses the whole run with rc 2 — no child ran, no tally line"
+  else
+    fail_ "A4" "rc=$rc out=$(tr '\n' '|' < "$T/a4/out")"
+  fi
+else
+  fail_ "A4" "could not build the aggregator slice"
+fi
+
+echo "=== A5: a child's OWN exit 124 is a FAIL, not a kill ==="
+if build_slice "$T/a5" "$AGG" "$WRAP" child-own124 child-ok && std_children "$T/a5"; then
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "I exit 124 on my own"' 'exit 124' > "$T/a5/tests/child-own124.sh"
+  export STANDIN_LOG="$T/a5.log"
+  rc=0; CDF_HOME="$T/c460" HANG_DIR="$T/a5" bash "$T/a5/tests/driver.sh" > "$T/a5/out" 2>&1 || rc=$?
+  if grep -q '^  \[FAIL\] tests/child-own124\.sh FAILED (run for details) (exit 124, not the watchdog'"'"'s)$' "$T/a5/out" \
+     && ! grep -q '\[KILLED\]' "$T/a5/out" \
+     && grep -q '^DRIVER-END PASS=1 FAIL=1 KILLED=0$' "$T/a5/out" && [ "$rc" = 1 ]; then
+    pass "A5: exit 124 without the [WATCHDOG] KILLED line is a FAIL named '(exit 124, not the watchdog's)'; KILLED=0; exit 1"
+  else
+    fail_ "A5" "rc=$rc out=$(tr '\n' '|' < "$T/a5/out")"
+  fi
+else
+  fail_ "A5" "could not build the aggregator slice"
+fi
+
+echo "=== A6: the real SUMMARY section — KILLED shown only in present mode; exit FAIL+KILLED ==="
+out="$(summary_run "$AGG" absent 0 0 '')"
+if ! printf '%s\n' "$out" | grep -qi 'killed' && printf '%s\n' "$out" | grep -q 'ALL TESTS PASSED' && printf '%s\n' "$out" | grep -q '^RC=0$'; then
+  pass "A6: absent mode, nothing killed → no KILLED text at all; ALL TESTS PASSED; rc 0"
+else
+  fail_ "A6 absent" "out=$(printf '%s' "$out" | tr '\n' '|')"
+fi
+out="$(summary_run "$AGG" absent 0 1 'FAIL|tests/y.sh FAILED (run for details)\n')"
+if printf '%s\n' "$out" | grep -q '^1 FAILURE(S) DETECTED$' && ! printf '%s\n' "$out" | grep -qi 'killed' && printf '%s\n' "$out" | grep -q '^RC=1$'; then
+  pass "A6: absent mode, one failure → the pre-BL-374 line, no KILLED text; rc 1"
+else
+  fail_ "A6 absent-fail" "out=$(printf '%s' "$out" | tr '\n' '|')"
+fi
+out="$(summary_run "$AGG" present 0 0 '')"
+if printf '%s\n' "$out" | grep -q '^  KILLED: 0 ' && printf '%s\n' "$out" | grep -q 'ALL TESTS PASSED' && printf '%s\n' "$out" | grep -q '^RC=0$'; then
+  pass "A6: present mode, nothing killed → 'KILLED: 0' in the tally; ALL TESTS PASSED; rc 0"
+else
+  fail_ "A6 present-clean" "out=$(printf '%s' "$out" | tr '\n' '|')"
+fi
+out="$(summary_run "$AGG" present 1 0 'KILLED|tests/x.sh FAILED (run for details) — KILLED (limit 3600s)\n')"
+if printf '%s\n' "$out" | grep -q '^0 FAILURE(S) DETECTED, 1 KILLED BY THE WATCHDOG$' \
+   && printf '%s\n' "$out" | grep -q '^Killed by the watchdog' \
+   && printf '%s\n' "$out" | grep -q '^  • tests/x\.sh FAILED (run for details) — KILLED (limit 3600s)$' \
+   && ! printf '%s\n' "$out" | grep -q '^Failures:$' \
+   && printf '%s\n' "$out" | grep -q '^RC=1$'; then
+  pass "A6: present mode, one kill, no failure → its own block and line; no Failures: block; rc 1"
+else
+  fail_ "A6 present-killed" "out=$(printf '%s' "$out" | tr '\n' '|')"
 fi
 
 # ---------------------------------------------------------------
@@ -460,7 +701,7 @@ if [ -n "$LIVE" ]; then
   fi
 
   echo "=== V4: live aggregator slice kills a hanging child, replays the [WATCHDOG] line ==="
-  if build_slice "$T/v4" "$AGG" "$WRAP" && mk_hang "$T/v4/tests/child-kill.sh"; then
+  if build_slice "$T/v4" "$AGG" "$WRAP" child-kill child-ok child-red && std_children "$T/v4" && mk_hang "$T/v4/tests/child-kill.sh"; then
     start=$SECONDS
     rc=0; SOIF_RUN_LIMIT=2 CDF_HOME="$LIVE" HANG_DIR="$T/v4" bash "$T/v4/tests/driver.sh" > "$T/v4/out" 2>&1 || rc=$?
     elapsed=$((SECONDS - start))
@@ -468,7 +709,7 @@ if [ -n "$LIVE" ]; then
     if [ "$rc" = 2 ] && [ "$gc" = dead ] && [ "$elapsed" -le 25 ] \
        && grep -q '^  \[KILLED\] tests/child-kill\.sh FAILED (run for details) — KILLED (limit 2s)$' "$T/v4/out" \
        && grep -q '\[WATCHDOG\] KILLED reason=limit' "$T/v4/out" \
-       && grep -q '^  \[PASS\] OK-PASSLABEL$' "$T/v4/out" \
+       && grep -q '^  \[PASS\] child-ok-PASSLABEL$' "$T/v4/out" \
        && grep -q '^DRIVER-END PASS=1 FAIL=1 KILLED=1$' "$T/v4/out"; then
       pass "V4: hanging child killed after ${elapsed}s (grandchild dead), [KILLED] by name, [WATCHDOG] line replayed, sibling ran; exit 2"
     else
@@ -477,12 +718,80 @@ if [ -n "$LIVE" ]; then
   else
     fail_ "V4" "could not build the aggregator slice"
   fi
+
+  # ── I — SIGINT: the runner must stop and the running child must not outlive it ──
+  echo "=== I1: live — SIGINT to the aggregator's process group (Ctrl-C) ==="
+  if build_slice "$T/i1" "$AGG" "$WRAP" c1 c2 c3 && mk_sleeper "$T/i1/tests/c1.sh" c1 && mk_sleeper "$T/i1/tests/c2.sh" c2 && mk_sleeper "$T/i1/tests/c3.sh" c3; then
+    SIG_OUT="$T/i1/out"
+    CDF_HOME="$LIVE" HANG_DIR="$T/i1" sig_scenario group bash "$T/i1/tests/driver.sh"
+    sleep 4
+    st="$(pids_state "$T/i1" c1 c2 c3)"
+    if [ "$SIG_RC" = 130 ] && [ "$SIG_ELAPSED" -le 5 ] && [ "$st" = dead ] && [ ! -f "$T/i1/c2.pid" ] \
+       && grep -q '\[INTERRUPTED\] SIGINT reached the runner' "$SIG_OUT" \
+       && ! grep -q '\[FAIL\] tests/c1\.sh' "$SIG_OUT" && ! grep -q 'DRIVER-END' "$SIG_OUT"; then
+      pass "I1: runner exited 130 within ${SIG_ELAPSED}s of the SIGINT, said so, c1 ended by its sidecar, c2 never started, no FAIL line for c1"
+    else
+      fail_ "I1" "rc=$SIG_RC elapsed=${SIG_ELAPSED}s sleepers=$st c2-started=$([ -f "$T/i1/c2.pid" ] && echo yes || echo no) out=$(tr '\n' '|' < "$SIG_OUT")"
+      [ "$SIG_RC" = running ] && sig_cleanup
+    fi
+  else
+    fail_ "I1" "could not build the slice"
+  fi
+
+  echo "=== I2: live — SIGINT to the child's wrapper subshell alone ==="
+  if build_slice "$T/i2" "$AGG" "$WRAP" c1 c2 && mk_sleeper "$T/i2/tests/c1.sh" c1 && mk_sleeper "$T/i2/tests/c2.sh" c2; then
+    SIG_OUT="$T/i2/out"
+    CDF_HOME="$LIVE" HANG_DIR="$T/i2" sig_scenario subshell bash "$T/i2/tests/driver.sh"
+    sleep 4
+    st="$(pids_state "$T/i2" c1 c2)"
+    if [ "$SIG_RC" = 130 ] && [ "$SIG_ELAPSED" -le 5 ] && [ "$st" = dead ] && [ ! -f "$T/i2/c2.pid" ] \
+       && grep -q '\[INTERRUPTED\] tests/c1\.sh' "$SIG_OUT" && ! grep -q '\[FAIL\] tests/c1\.sh' "$SIG_OUT"; then
+      pass "I2: a signalled wrapper (exit 130) is INTERRUPTED by name, the run stops with 130, c1 ended, c2 never started"
+    else
+      fail_ "I2" "rc=$SIG_RC elapsed=${SIG_ELAPSED}s sleepers=$st out=$(tr '\n' '|' < "$SIG_OUT")"
+      [ "$SIG_RC" = running ] && sig_cleanup
+    fi
+  else
+    fail_ "I2" "could not build the slice"
+  fi
+
+  echo "=== I3: live — SIGINT to run-lints' process group (Ctrl-C) ==="
+  mkdir -p "$T/i3/lints" && mk_sleeper "$T/i3/lints/lint-aaa-s1.sh" l1 && mk_sleeper "$T/i3/lints/lint-bbb-s2.sh" l2 && mk_sleeper "$T/i3/lints/lint-ccc-s3.sh" l3
+  SIG_OUT="$T/i3/out"
+  CDF_HOME="$LIVE" HANG_DIR="$T/i3" sig_scenario group bash "$LINTS" "$T/i3/lints"
+  sleep 4
+  st="$(pids_state "$T/i3" l1 l2 l3)"
+  if [ "$SIG_RC" = 130 ] && [ "$SIG_ELAPSED" -le 5 ] && [ "$st" = dead ] && [ ! -f "$T/i3/l2.pid" ] \
+     && grep -q '\[INTERRUPTED\] SIGINT reached run-lints' "$SIG_OUT" && ! grep -q '^FAIL  lint-aaa-s1' "$SIG_OUT" && ! grep -q '^run-lints: ' "$SIG_OUT"; then
+    pass "I3: run-lints exited 130 within ${SIG_ELAPSED}s, said so, the running lint ended, the next never started, no FAIL line"
+  else
+    fail_ "I3" "rc=$SIG_RC elapsed=${SIG_ELAPSED}s sleepers=$st out=$(tr '\n' '|' < "$SIG_OUT")"
+    [ "$SIG_RC" = running ] && sig_cleanup
+  fi
+
+  echo "=== I4: live — SIGINT to the lint's wrapper subshell alone ==="
+  mkdir -p "$T/i4/lints" && mk_sleeper "$T/i4/lints/lint-aaa-s1.sh" l1 && mk_sleeper "$T/i4/lints/lint-bbb-s2.sh" l2
+  SIG_OUT="$T/i4/out"
+  CDF_HOME="$LIVE" HANG_DIR="$T/i4" sig_scenario subshell bash "$LINTS" "$T/i4/lints"
+  sleep 4
+  st="$(pids_state "$T/i4" l1 l2)"
+  if [ "$SIG_RC" = 130 ] && [ "$SIG_ELAPSED" -le 5 ] && [ "$st" = dead ] && [ ! -f "$T/i4/l2.pid" ] \
+     && grep -q '^INTERRUPTED (exit 130)  lint-aaa-s1\.sh$' "$SIG_OUT" && ! grep -q '^FAIL  lint-aaa-s1' "$SIG_OUT"; then
+    pass "I4: a signalled wrapper is 'INTERRUPTED (exit 130)  <lint>', run-lints stops with 130, the lint ended, the next never started"
+  else
+    fail_ "I4" "rc=$SIG_RC elapsed=${SIG_ELAPSED}s sleepers=$st out=$(tr '\n' '|' < "$SIG_OUT")"
+    [ "$SIG_RC" = running ] && sig_cleanup
+  fi
 else
-  echo "=== V1-V4: LIVE cases SKIPPED, NOT PASSED ==="
+  echo "=== V1-V4, I1-I4: LIVE cases SKIPPED, NOT PASSED ==="
   skip_ "V1 live tree kill" "$LIVE_WHY"
   skip_ "V2 live stdin pass-through" "$LIVE_WHY"
   skip_ "V3 live run-lints kill" "$LIVE_WHY"
   skip_ "V4 live aggregator kill" "$LIVE_WHY"
+  skip_ "I1 live aggregator Ctrl-C" "$LIVE_WHY"
+  skip_ "I2 live aggregator wrapper signalled" "$LIVE_WHY"
+  skip_ "I3 live run-lints Ctrl-C" "$LIVE_WHY"
+  skip_ "I4 live run-lints wrapper signalled" "$LIVE_WHY"
 fi
 
 # ---------------------------------------------------------------
@@ -567,9 +876,9 @@ fi
 
 echo "=== M7: BL-374-AGG-CHILD → the child runs plainly; the kill-token child PASSES ==="
 export STANDIN_LOG="$T/m7.log"
-if mutate "$AGG" "$T/mut/agg7.sh" 'BL-374-AGG-CHILD' '  bash "$SCRIPT_DIR/$rel" "$@" > "$SUITE_CHILD_LOG" 2>&1 || rc=$?' && build_slice "$T/m7" "$T/mut/agg7.sh" "$WRAP"; then
+if mutate "$AGG" "$T/mut/agg7.sh" 'BL-374-AGG-CHILD' '  bash "$SCRIPT_DIR/$rel" "$@" > "$SUITE_CHILD_LOG" 2>&1 || rc=$?' && build_slice "$T/m7" "$T/mut/agg7.sh" "$WRAP" child-kill child-ok child-red && std_children "$T/m7"; then
   rc=0; STANDIN_KILL_TOKEN=child-kill CDF_HOME="$T/c460" HANG_DIR="$T/m7" bash "$T/m7/tests/driver.sh" > "$T/m7/out" 2>&1 || rc=$?
-  if grep -q '^  \[PASS\] KILL-PASSLABEL$' "$T/m7/out" && ! grep -q '\[KILLED\]' "$T/m7/out" && [ ! -f "$STANDIN_LOG" ]; then
+  if grep -q '^  \[PASS\] child-kill-PASSLABEL$' "$T/m7/out" && ! grep -q '\[KILLED\]' "$T/m7/out" && [ ! -f "$STANDIN_LOG" ]; then
     pass "M7: mutant's children bypass the watchdog (RED as expected)"
   else
     fail_ "M7" "mutation ineffective: rc=$rc out=$(tr '\n' '|' < "$T/m7/out")"
@@ -580,7 +889,7 @@ fi
 
 echo "=== M8: neuter BL-374-AGG-NAMED → no [KILLED] line, kill uncounted ==="
 export STANDIN_LOG="$T/m8.log"
-if mutate "$AGG" "$T/mut/agg8.sh" 'BL-374-AGG-NAMED' '    :' && build_slice "$T/m8" "$T/mut/agg8.sh" "$WRAP"; then
+if mutate "$AGG" "$T/mut/agg8.sh" 'BL-374-AGG-NAMED' '    :' && build_slice "$T/m8" "$T/mut/agg8.sh" "$WRAP" child-kill child-ok child-red && std_children "$T/m8"; then
   rc=0; STANDIN_KILL_TOKEN=child-kill CDF_HOME="$T/c460" HANG_DIR="$T/m8" bash "$T/m8/tests/driver.sh" > "$T/m8/out" 2>&1 || rc=$?
   if ! grep -q '\[KILLED\]' "$T/m8/out" && grep -q '^DRIVER-END PASS=1 FAIL=1 KILLED=0$' "$T/m8/out"; then
     pass "M8: mutant drops the kill from the tally (RED as expected)"
@@ -617,9 +926,233 @@ else
   fail_ "M10" "mutation did not land or the copy could not be built"
 fi
 
+echo "=== M11: neuter BL-374-WRAP-SOURCE → an unparseable run-limited.sh is no longer refused ==="
+export STANDIN_LOG="$T/m11.log"
+if mutate "$WRAP" "$T/mut/m11.sh" 'BL-374-WRAP-SOURCE' '    :'; then
+  out="$(WRAP_FILE="$T/mut/m11.sh" with_wrap "$T/c460syn" 'soif_run_limited 5 -- sh -c "exit 4"; echo "rc=$?"')"
+  if ! printf '%s\n' "$out" | grep -q 'could not be sourced, or defines no cdf_run_limited' || ! printf '%s\n' "$out" | grep -q '^rc=4$'; then
+    pass "M11: mutant loses the unsourceable refusal — the child no longer runs plainly with its rc (RED as expected)"
+  else
+    fail_ "M11" "mutation ineffective: out=$(printf '%s' "$out" | tr '\n' '|')"
+  fi
+else
+  fail_ "M11" "mutation did not land"
+fi
+
+echo "=== M12: BL-374-LINTS-SOURCE '|| exit 2' → '|| true': a bad limit no longer stops the sweep ==="
+export STANDIN_LOG="$T/m12.log"
+if mutate "$LINTS" "$T/mut/lints12.sh" 'BL-374-LINTS-SOURCE' '. "$SCRIPT_DIR/lib/run-limited-wrap.sh" || true' && mk_lints_copy "$T/m12" "$T/mut/lints12.sh" "$WRAP"; then
+  rc=0; out="$(SOIF_RUN_LIMIT=abc CDF_HOME="$T/c460" bash "$T/m12/scripts/run-lints.sh" "$T/lints" 2>&1)" || rc=$?
+  if [ "$rc" != 2 ] || printf '%s\n' "$out" | grep -qE '^(PASS|FAIL|KILLED)'; then
+    pass "M12: mutant runs the sweep past a refused limit (rc=$rc) (RED as expected)"
+  else
+    fail_ "M12" "mutation ineffective: rc=$rc out=$(printf '%s' "$out" | tr '\n' '|')"
+  fi
+else
+  fail_ "M12" "mutation did not land or the copy could not be built"
+fi
+
+echo "=== M13: BL-374-AGG-SOURCE '|| exit 2' → '|| true': a bad limit no longer stops the run ==="
+export STANDIN_LOG="$T/m13.log"
+if mutate "$AGG" "$T/mut/agg13.sh" 'BL-374-AGG-SOURCE' '. "$SCRIPT_DIR/scripts/lib/run-limited-wrap.sh" || true' && build_slice "$T/m13" "$T/mut/agg13.sh" "$WRAP" child-ok child-red && std_children "$T/m13"; then
+  rc=0; SOIF_RUN_LIMIT=abc CDF_HOME="$T/c460" HANG_DIR="$T/m13" bash "$T/m13/tests/driver.sh" > "$T/m13/out" 2>&1 || rc=$?
+  if [ "$rc" != 2 ] || grep -qE '\[(PASS|FAIL|KILLED)\]|DRIVER-END' "$T/m13/out"; then
+    pass "M13: mutant runs children past a refused limit (rc=$rc) (RED as expected)"
+  else
+    fail_ "M13" "mutation ineffective: rc=$rc out=$(tr '\n' '|' < "$T/m13/out")"
+  fi
+else
+  fail_ "M13" "mutation did not land or the slice could not be built"
+fi
+
+echo "=== M14: BL-374-AGG-OUTCOME names 3600 instead of the limit in force ==="
+export STANDIN_LOG="$T/m14.log"
+if mutate "$AGG" "$T/mut/agg14.sh" 'BL-374-AGG-OUTCOME' '  outcome="$(soif_run_limited_outcome "$rc" 3600)"' && build_slice "$T/m14" "$T/mut/agg14.sh" "$WRAP" child-kill child-ok && std_children "$T/m14"; then
+  rc=0; SOIF_RUN_LIMIT=42 STANDIN_KILL_TOKEN=child-kill CDF_HOME="$T/c460" HANG_DIR="$T/m14" bash "$T/m14/tests/driver.sh" > "$T/m14/out" 2>&1 || rc=$?
+  if ! grep -q 'KILLED (limit 42s)' "$T/m14/out" && grep -q 'KILLED (limit 3600s)' "$T/m14/out"; then
+    pass "M14: mutant names the wrong limit (RED as expected)"
+  else
+    fail_ "M14" "mutation ineffective: rc=$rc out=$(tr '\n' '|' < "$T/m14/out")"
+  fi
+else
+  fail_ "M14" "mutation did not land or the slice could not be built"
+fi
+
+echo "=== M15: BL-374-LINTS-OUTCOME names 3600 instead of the limit in force ==="
+export STANDIN_LOG="$T/m15.log"
+if mutate "$LINTS" "$T/mut/lints15.sh" 'BL-374-LINTS-OUTCOME' '  outcome="$(soif_run_limited_outcome "$rc" 3600)"' && mk_lints_copy "$T/m15" "$T/mut/lints15.sh" "$WRAP"; then
+  rc=0; out="$(SOIF_RUN_LIMIT=42 STANDIN_KILL_TOKEN=lint-aaa-kill CDF_HOME="$T/c460" bash "$T/m15/scripts/run-lints.sh" "$T/lints" 2>&1)" || rc=$?
+  if ! printf '%s\n' "$out" | grep -q 'KILLED (limit 42s)' && printf '%s\n' "$out" | grep -q 'KILLED (limit 3600s)  lint-aaa-kill\.sh'; then
+    pass "M15: mutant names the wrong limit (RED as expected)"
+  else
+    fail_ "M15" "mutation ineffective: rc=$rc out=$(printf '%s' "$out" | tr '\n' '|')"
+  fi
+else
+  fail_ "M15" "mutation did not land or the copy could not be built"
+fi
+
+echo "=== M16: neuter BL-374-AGG-KILL-EVIDENCE → a child's own 124 is called a kill ==="
+export STANDIN_LOG="$T/m16.log"
+if mutate "$AGG" "$T/mut/agg16.sh" 'BL-374-AGG-KILL-EVIDENCE' '  :' && build_slice "$T/m16" "$T/mut/agg16.sh" "$WRAP" child-own124 child-ok && std_children "$T/m16"; then
+  printf '%s\n' '#!/usr/bin/env bash' 'exit 124' > "$T/m16/tests/child-own124.sh"
+  rc=0; CDF_HOME="$T/c460" HANG_DIR="$T/m16" bash "$T/m16/tests/driver.sh" > "$T/m16/out" 2>&1 || rc=$?
+  if grep -q '\[KILLED\] tests/child-own124\.sh' "$T/m16/out"; then
+    pass "M16: mutant calls a child's own exit 124 a watchdog kill (RED as expected)"
+  else
+    fail_ "M16" "mutation ineffective: rc=$rc out=$(tr '\n' '|' < "$T/m16/out")"
+  fi
+else
+  fail_ "M16" "mutation did not land or the slice could not be built"
+fi
+
+echo "=== M17: neuter BL-374-LIMIT-DIGITS → a ten-digit limit is accepted ==="
+if mutate "$WRAP" "$T/mut/m17.sh" 'BL-374-LIMIT-DIGITS' ':'; then
+  rc=0; out="$(SOIF_RUN_LIMIT=1234567890 WRAP_FILE="$T/mut/m17.sh" with_wrap "$T/c460" 'echo "reached"')" || rc=$?
+  if [ "$rc" != 2 ] && printf '%s\n' "$out" | grep -q '^reached$'; then
+    pass "M17: mutant accepts a limit the Guardrails would reject (RED as expected)"
+  else
+    fail_ "M17" "mutation ineffective: rc=$rc out=$(printf '%s' "$out" | tr '\n' '|')"
+  fi
+else
+  fail_ "M17" "mutation did not land"
+fi
+
+echo "=== M18: neuter BL-374-AGG-LEDGER → the ledger is no longer pinned ==="
+if mutate "$AGG" "$T/mut/agg18.sh" 'BL-374-AGG-LEDGER' ':' && build_slice "$T/m18" "$T/mut/agg18.sh" "$WRAP" child-env; then
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${CDF_WATCHDOG_LEDGER:-UNSET}" > "${HANG_DIR:?}/ledger-seen"\nexit 0\n' > "$T/m18/tests/child-env.sh"
+  export STANDIN_LOG="$T/m18.log"
+  rc=0; CDF_WATCHDOG_LEDGER= CDF_HOME="$T/c460" HANG_DIR="$T/m18" bash "$T/m18/tests/driver.sh" > "$T/m18/out" 2>&1 || rc=$?
+  seen="$(cat "$T/m18/ledger-seen" 2>/dev/null || echo MISSING)"
+  if [ "$seen" = UNSET ]; then
+    pass "M18: mutant leaves the ledger unset (RED as expected)"
+  else
+    fail_ "M18" "mutation ineffective: seen=$seen rc=$rc"
+  fi
+else
+  fail_ "M18" "mutation did not land or the slice could not be built"
+fi
+
+echo "=== M19: neuter BL-374-LINTS-LEDGER → the ledger is no longer pinned ==="
+export STANDIN_LOG="$T/m19.log"
+if mutate "$LINTS" "$T/mut/lints19.sh" 'BL-374-LINTS-LEDGER' ':' && mk_lints_copy "$T/m19" "$T/mut/lints19.sh" "$WRAP"; then
+  mkdir -p "$T/m19/seen"
+  rc=0; CDF_WATCHDOG_LEDGER= CDF_HOME="$T/c460" HANG_DIR="$T/m19/seen" bash "$T/m19/scripts/run-lints.sh" "$T/lints-env" >/dev/null 2>&1 || rc=$?
+  seen="$(cat "$T/m19/seen/ledger-seen" 2>/dev/null || echo MISSING)"
+  if [ "$seen" = UNSET ]; then
+    pass "M19: mutant leaves the ledger unset (RED as expected)"
+  else
+    fail_ "M19" "mutation ineffective: seen=$seen rc=$rc"
+  fi
+else
+  fail_ "M19" "mutation did not land or the copy could not be built"
+fi
+
+echo "=== M20: BL-374-AGG-EXIT → exit \$FAIL: a killed-only run exits 0 ==="
+if mutate "$AGG" "$T/mut/agg20.sh" 'BL-374-AGG-EXIT' 'exit $FAIL'; then
+  out="$(summary_run "$T/mut/agg20.sh" present 1 0 'KILLED|tests/x.sh FAILED (run for details) — KILLED (limit 3600s)\n')"
+  if printf '%s\n' "$out" | grep -q '^RC=0$'; then
+    pass "M20: mutant lets a run with a killed child exit 0 (RED as expected)"
+  else
+    fail_ "M20" "mutation ineffective: out=$(printf '%s' "$out" | tr '\n' '|')"
+  fi
+else
+  fail_ "M20" "mutation did not land"
+fi
+
+if [ -n "$LIVE" ]; then
+  echo "=== MI1: neuter BL-374-AGG-SIGINT-TRAP → Ctrl-C: the trap's line is gone; the rc arm alone stops the run ==="
+  if mutate "$AGG" "$T/mut/aggi1.sh" 'BL-374-AGG-SIGINT-TRAP' ':' && build_slice "$T/mi1" "$T/mut/aggi1.sh" "$WRAP" c1 c2 && mk_sleeper "$T/mi1/tests/c1.sh" c1 && mk_sleeper "$T/mi1/tests/c2.sh" c2; then
+    SIG_OUT="$T/mi1/out"
+    CDF_HOME="$LIVE" HANG_DIR="$T/mi1" sig_scenario group bash "$T/mi1/tests/driver.sh"
+    [ "$SIG_RC" = running ] && sig_cleanup
+    sleep 2
+    st="$(pids_state "$T/mi1" c1 c2)"
+    if ! grep -q '\[INTERRUPTED\] SIGINT reached the runner' "$SIG_OUT" && [ "$SIG_RC" = 130 ] && grep -q '\[INTERRUPTED\] tests/c1\.sh' "$SIG_OUT"; then
+      pass "MI1: without the trap the runner's own SIGINT line is gone (the INTERRUPTED arm still stopped it, rc 130) (RED as expected); sleepers=$st"
+    else
+      fail_ "MI1" "mutation ineffective: rc=$SIG_RC sleepers=$st out=$(tr '\n' '|' < "$SIG_OUT")"
+    fi
+  else
+    fail_ "MI1" "mutation did not land or the slice could not be built"
+  fi
+
+  echo "=== MI2: neuter BL-374-AGG-INTERRUPTED → a signalled wrapper is a FAIL and the run goes on ==="
+  if mutate "$AGG" "$T/mut/aggi2.sh" 'BL-374-AGG-INTERRUPTED' '    :' && build_slice "$T/mi2" "$T/mut/aggi2.sh" "$WRAP" c1 c2 c3 && mk_sleeper "$T/mi2/tests/c1.sh" c1 && mk_sleeper "$T/mi2/tests/c2.sh" c2 && mk_sleeper "$T/mi2/tests/c3.sh" c3; then
+    SIG_OUT="$T/mi2/out"
+    CDF_HOME="$LIVE" HANG_DIR="$T/mi2" sig_scenario subshell bash "$T/mi2/tests/driver.sh"
+    st="$(pids_state "$T/mi2" c1)"
+    went_on=no; grep -q '\[FAIL\] tests/c1\.sh' "$SIG_OUT" && [ -f "$T/mi2/c2.pid" ] && went_on=yes
+    [ "$SIG_RC" = running ] && sig_cleanup
+    pids_state "$T/mi2" c1 c2 c3 >/dev/null
+    if [ "$SIG_RC" = running ] && [ "$went_on" = yes ] && [ "$st" != dead ]; then
+      pass "MI2: mutant calls the signalled child a FAIL, starts the next child and leaves the first running (RED as expected)"
+    else
+      fail_ "MI2" "mutation ineffective: rc=$SIG_RC went-on=$went_on c1=$st out=$(tr '\n' '|' < "$SIG_OUT")"
+    fi
+  else
+    fail_ "MI2" "mutation did not land or the slice could not be built"
+  fi
+
+  echo "=== MI3: neuter both aggregator lines → Ctrl-C leaves survivors and the run goes on ==="
+  if mutate "$AGG" "$T/mut/aggi3a.sh" 'BL-374-AGG-SIGINT-TRAP' ':' && mutate "$T/mut/aggi3a.sh" "$T/mut/aggi3.sh" 'BL-374-AGG-INTERRUPTED' '    :' \
+     && build_slice "$T/mi3" "$T/mut/aggi3.sh" "$WRAP" c1 c2 c3 && mk_sleeper "$T/mi3/tests/c1.sh" c1 && mk_sleeper "$T/mi3/tests/c2.sh" c2 && mk_sleeper "$T/mi3/tests/c3.sh" c3; then
+    SIG_OUT="$T/mi3/out"
+    CDF_HOME="$LIVE" HANG_DIR="$T/mi3" sig_scenario group bash "$T/mi3/tests/driver.sh"
+    st="$(pids_state "$T/mi3" c1)"
+    went_on=no; grep -q '\[FAIL\] tests/c1\.sh' "$SIG_OUT" && [ -f "$T/mi3/c2.pid" ] && went_on=yes
+    [ "$SIG_RC" = running ] && sig_cleanup
+    pids_state "$T/mi3" c1 c2 c3 >/dev/null
+    if [ "$SIG_RC" = running ] && [ "$went_on" = yes ] && [ "$st" != dead ]; then
+      pass "MI3: with neither line, Ctrl-C leaves the child running, calls it a FAIL and runs on (RED as expected — the reviewer's reproduction)"
+    else
+      fail_ "MI3" "mutation ineffective: rc=$SIG_RC went-on=$went_on c1=$st out=$(tr '\n' '|' < "$SIG_OUT")"
+    fi
+  else
+    fail_ "MI3" "mutation did not land or the slice could not be built"
+  fi
+
+  echo "=== MI4: neuter both run-lints lines → Ctrl-C leaves survivors and the sweep goes on ==="
+  if mutate "$LINTS" "$T/mut/lintsi4a.sh" 'BL-374-LINTS-SIGINT-TRAP' ':' && mutate "$T/mut/lintsi4a.sh" "$T/mut/lintsi4.sh" 'BL-374-LINTS-INTERRUPTED' '    :' && mk_lints_copy "$T/mi4" "$T/mut/lintsi4.sh" "$WRAP"; then
+    mkdir -p "$T/mi4/lints" && mk_sleeper "$T/mi4/lints/lint-aaa-s1.sh" l1 && mk_sleeper "$T/mi4/lints/lint-bbb-s2.sh" l2 && mk_sleeper "$T/mi4/lints/lint-ccc-s3.sh" l3
+    SIG_OUT="$T/mi4/out"
+    CDF_HOME="$LIVE" HANG_DIR="$T/mi4" sig_scenario group bash "$T/mi4/scripts/run-lints.sh" "$T/mi4/lints"
+    st="$(pids_state "$T/mi4" l1)"
+    went_on=no; grep -q '^FAIL  lint-aaa-s1' "$SIG_OUT" && [ -f "$T/mi4/l2.pid" ] && went_on=yes
+    [ "$SIG_RC" = running ] && sig_cleanup
+    pids_state "$T/mi4" l1 l2 l3 >/dev/null
+    if [ "$SIG_RC" = running ] && [ "$went_on" = yes ] && [ "$st" != dead ]; then
+      pass "MI4: with neither line, Ctrl-C leaves the lint running, calls it FAIL and sweeps on (RED as expected)"
+    else
+      fail_ "MI4" "mutation ineffective: rc=$SIG_RC went-on=$went_on l1=$st out=$(tr '\n' '|' < "$SIG_OUT")"
+    fi
+  else
+    fail_ "MI4" "mutation did not land or the copy could not be built"
+  fi
+
+  echo "=== MI5: neuter BL-374-LINTS-INTERRUPTED → a signalled wrapper is a FAIL and the sweep goes on ==="
+  if mutate "$LINTS" "$T/mut/lintsi5.sh" 'BL-374-LINTS-INTERRUPTED' '    :' && mk_lints_copy "$T/mi5" "$T/mut/lintsi5.sh" "$WRAP"; then
+    mkdir -p "$T/mi5/lints" && mk_sleeper "$T/mi5/lints/lint-aaa-s1.sh" l1 && mk_sleeper "$T/mi5/lints/lint-bbb-s2.sh" l2 && mk_sleeper "$T/mi5/lints/lint-ccc-s3.sh" l3
+    SIG_OUT="$T/mi5/out"
+    CDF_HOME="$LIVE" HANG_DIR="$T/mi5" sig_scenario subshell bash "$T/mi5/scripts/run-lints.sh" "$T/mi5/lints"
+    st="$(pids_state "$T/mi5" l1)"
+    went_on=no; grep -q '^FAIL  lint-aaa-s1' "$SIG_OUT" && [ -f "$T/mi5/l2.pid" ] && went_on=yes
+    [ "$SIG_RC" = running ] && sig_cleanup
+    pids_state "$T/mi5" l1 l2 l3 >/dev/null
+    if [ "$SIG_RC" = running ] && [ "$went_on" = yes ] && [ "$st" != dead ]; then
+      pass "MI5: mutant calls the signalled lint FAIL, starts the next and leaves the first running (RED as expected)"
+    else
+      fail_ "MI5" "mutation ineffective: rc=$SIG_RC went-on=$went_on l1=$st out=$(tr '\n' '|' < "$SIG_OUT")"
+    fi
+  else
+    fail_ "MI5" "mutation did not land or the copy could not be built"
+  fi
+else
+  skip_ "MI1-MI5 live SIGINT mutants" "$LIVE_WHY"
+fi
+
 echo ""
 if [ "$SKIPPED" -gt 0 ]; then
-  echo "## V1-V4 are SKIPPED, NOT PASSED: $LIVE_WHY"
+  echo "## V1-V4, I1-I4 and MI1-MI5 are SKIPPED, NOT PASSED: $LIVE_WHY"
 fi
 echo "Results: $PASSED passed, $FAILED failed, $SKIPPED skipped"
 [ "$FAILED" -eq 0 ]
