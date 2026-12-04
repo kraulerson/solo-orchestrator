@@ -692,6 +692,7 @@ jobs:
             tests/test-lint-runner-label.sh
             tests/test-bl337-adopt-currency-stamp.sh
             tests/test-bl361-adopt-framework-pin.sh
+            tests/test-bl375-cdf-hook-policy.sh
             tests/test-bl377-rebaseline-note.sh
             tests/test-bl356-ledger-project-dir.sh
           )
