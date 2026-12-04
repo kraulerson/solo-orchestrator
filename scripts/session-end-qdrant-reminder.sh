@@ -35,7 +35,12 @@ Use qdrant-store with a clear, descriptive document. Skip if nothing significant
 EOF
 
 # Tool usage summary
-TOOL_USAGE=".claude/tool-usage.json"
+# `## BL-356:` the session's ledger, named from the session's root — a Stop
+# fires with the working directory wherever Claude is, and from a worktree this
+# summary counted a different ledger, or none. Unset, the path is the
+# cwd-relative one it always was. Same spelling as its siblings (grep
+# BL-356-LEDGER-ROOT). PHASE_STATE stays per-checkout.
+TOOL_USAGE="${CLAUDE_PROJECT_DIR:+$CLAUDE_PROJECT_DIR/}.claude/tool-usage.json"   # BL-356-LEDGER-ROOT-STOP
 PHASE_STATE=".claude/phase-state.json"
 
 if [ -f "$TOOL_USAGE" ] && command -v jq &>/dev/null; then

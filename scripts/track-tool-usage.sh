@@ -55,7 +55,12 @@
 # gate always fails closed.
 set +e
 
-TOOL_USAGE=".claude/tool-usage.json"
+# `## BL-356:` the session's ledger, named from the session's root: the working
+# directory follows Claude into a worktree or a subdirectory, where this hook
+# seeded a SECOND ledger that the MCP check then read instead of the session's.
+# Unset, the path is the cwd-relative one it always was. Same spelling as its
+# siblings (grep BL-356-LEDGER-ROOT).
+TOOL_USAGE="${CLAUDE_PROJECT_DIR:+$CLAUDE_PROJECT_DIR/}.claude/tool-usage.json"   # BL-356-LEDGER-ROOT-TRACKER
 
 # BL-314: every ledger write goes through the locked, unique-temp writer that
 # session-mcp-gate.sh shares. Without it (hooks newer than the lib, the lib
@@ -201,7 +206,9 @@ _ledger_unusable() {
 }
 CREATED_LEDGER=0
 if _ledger_unusable; then
-  mkdir -p .claude
+  # The ledger's OWN directory (`## BL-356:`): `.claude` here made a stray
+  # scripts/.claude/ whenever the working directory was a subdirectory.
+  mkdir -p "${TOOL_USAGE%/*}"   # BL-356-LEDGER-DIR-TRACKER
   if _lw_lock && _ledger_unusable; then   # BL-314-SEED-LOCK
     _lw_land cat << 'EOF' && CREATED_LEDGER=1
 {

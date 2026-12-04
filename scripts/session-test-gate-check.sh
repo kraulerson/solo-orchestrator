@@ -52,9 +52,20 @@ if command -v jq &>/dev/null; then
   # owner is helpers-core.sh's soif_claude_config_dir / soif_claude_json_path,
   # and this line is their sync sibling.
   if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then _cc_set="$CLAUDE_CONFIG_DIR/settings.json"; _cc_json="$CLAUDE_CONFIG_DIR/.claude.json"; else _cc_set="$HOME/.claude/settings.json"; _cc_json="$HOME/.claude.json"; fi   # BL-311-GATE-CONFIG
+  # `## BL-356:` THE PROJECT FILES ARE THE SESSION'S TOO, read from the same root
+  # as the ledger. Claude Code reads the shared .claude/settings.json from the
+  # session's primary working directory and settings.local.json from the
+  # repository root — the root $CLAUDE_PROJECT_DIR names — while this hook's
+  # working directory follows Claude into a worktree or a subdirectory. This
+  # loop's product is the LEDGER's content (`# BL-335-MERGE`,
+  # `# BL-314-SESSION-PUT`): read from the working directory, a compact inside a
+  # worktree found no project settings there, derived qdrant_required:false and
+  # wrote it into the session's ledger, and the MCP check at the root then
+  # allowed a Write with no qdrant call. The user files above are unchanged.
+  # Unset, the two paths are the cwd-relative ones they always were.
   # Collect all configured MCP server names from all settings scopes
   ALL_MCP_SERVERS=""
-  for settings_file in "$_cc_set" "$_cc_json" ".claude/settings.json" ".claude/settings.local.json"; do
+  for settings_file in "$_cc_set" "$_cc_json" "${CLAUDE_PROJECT_DIR:+$CLAUDE_PROJECT_DIR/}.claude/settings.json" "${CLAUDE_PROJECT_DIR:+$CLAUDE_PROJECT_DIR/}.claude/settings.local.json"; do   # BL-356-LEDGER-ROOT-DERIVE
     if [ -f "$settings_file" ]; then
       SERVERS=$(jq -r '.mcpServers // {} | keys[]' "$settings_file" 2>/dev/null || true)
       if [ -n "$SERVERS" ]; then
@@ -92,7 +103,13 @@ fi
 # be written, so a startup removes the one that is there: an inherited ledger's
 # `true` flags would otherwise let the first Write through (BL-236). The gate
 # then reports the ledger absent and points at verify-install.
-TOOL_USAGE=".claude/tool-usage.json"
+# `## BL-356:` the session's ledger, named from the session's root: a resume,
+# compact or clear fires with the working directory wherever Claude is — a
+# worktree, a subdirectory — and this hook reset or merged a ledger THERE while
+# the session's own, at the root, kept the last session's flags. Unset, the path
+# is the cwd-relative one it always was. Same spelling as its siblings (grep
+# BL-356-LEDGER-ROOT).
+TOOL_USAGE="${CLAUDE_PROJECT_DIR:+$CLAUDE_PROJECT_DIR/}.claude/tool-usage.json"   # BL-356-LEDGER-ROOT-SESSION
 LW_READY=0
 LW_MERGE_NOTE=""
 # Loaded through a trial in a subshell, as track-tool-usage.sh does, keyed on
@@ -180,7 +197,9 @@ _add_scan() {
 
 if [ "$LW_READY" = "1" ] && command -v jq &>/dev/null; then
   SESSION_ID=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  mkdir -p .claude
+  # The ledger's OWN directory (`## BL-356:`): `.claude` here made a stray
+  # scripts/.claude/ whenever the working directory was a subdirectory.
+  mkdir -p "${TOOL_USAGE%/*}"   # BL-356-LEDGER-DIR-SESSION
 
   # `## BL-335:` THE OPERATOR'S EXTRA MCP REQUIREMENTS SURVIVE EVERY REWRITE.
   # mcp_requirements.additional_required is the list the MCP SERVER NOTICE below
@@ -310,7 +329,7 @@ elif [ "$SESSION_SOURCE" = "startup" ]; then
   # and nothing here can write it back, so its text is kept to be named after.
   if [ "$LW_READY" = "1" ]; then ADD_WHY="jq is not installed, so the file was removed"; else ADD_WHY="the ledger writer cannot be loaded, so the file was removed"; fi   # BL-335-WHY
   _add_snap "$TOOL_USAGE" "$ADD_WHY"   # BL-335-NOJQ
-  rm -f .claude/tool-usage.json   # BL-314-NOLIB-RESET
+  rm -f "$TOOL_USAGE"   # BL-314-NOLIB-RESET
 fi
 # `## BL-335:` only now, with every reset above done, is the snapshot scanned.
 _add_scan   # BL-335-SCAN

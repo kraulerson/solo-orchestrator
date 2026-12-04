@@ -515,10 +515,16 @@ _td_write_body() {
   # adopt_write_file records the path in the driver's write ledger, which is
   # what gets staged — explicitly, one file at a time, never `git add -A`. When
   # this runs standalone that function does not exist and the write is plain.
+  # adopt_touched_disk is the same shape: it lives in adopt-core.sh, which the
+  # standalone run never sources, so the bare call below was `command not
+  # found` on stderr with rc 0 — the write landed and `return 0` hid the 127 —
+  # on every run of the command the `## BL-377:` upgrade note prints. The
+  # guard calls it only where it exists; in the driver this branch is not the
+  # one taken (adopt_write_file is defined there), so nothing changes for it.
   if command -v adopt_write_file >/dev/null 2>&1; then
     printf '%s\n' "$json" | adopt_write_file "$root" "$TD_LEDGER_REL" || return 1
   else
-    adopt_touched_disk   # BL-225-TOUCHED-DISK
+    command -v adopt_touched_disk >/dev/null 2>&1 && adopt_touched_disk   # BL-225-TOUCHED-DISK
     mkdir -p "$root/.claude" 2>/dev/null || { echo "test-debt: could not create $root/.claude" >&2; return 2; }
     printf '%s\n' "$json" > "$ledger" || { echo "test-debt: could not write $ledger" >&2; return 2; }
   fi

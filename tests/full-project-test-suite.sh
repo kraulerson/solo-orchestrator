@@ -988,6 +988,12 @@ run_child_suite "tests/test-bl337-adopt-currency-stamp.sh" \
 run_child_suite "tests/test-bl361-adopt-framework-pin.sh" \
   "BL-361/BL-363: adoption pins soloFrameworkCommit as init.sh does, never re-pins; a files{} sha is the same whatever path hashed it, and rows stamped with the escape still read as current" \
   "BL-361 adopt framework pin tests FAILED (run tests/test-bl361-adopt-framework-pin.sh for details)"
+# BL-377 (fix bullet 4, option A): a test-debt baseline censused with an older
+# test-file classifier keeps test files as untested; the upgrade says so, with
+# the re-baseline command, when the classifier it installs differs — never runs it.
+run_child_suite "tests/test-bl377-rebaseline-note.sh" \
+  "BL-377: upgrade-project.sh prints the re-baseline note with the real framework path when the BL-088 backfill changes tdd-classify.sh and .claude/test-debt.json exists, on --backfill-only and the full path; no note when identical or without a ledger; the ledger is never rewritten" \
+  "BL-377 re-baseline note tests FAILED (run tests/test-bl377-rebaseline-note.sh for details)"
 # BL-284: two verify-install.sh auto-fixers that could never run — has_context()
 # was unsatisfiable on an adopted project, and fix_superpowers ran a CLI verb
 # that does not exist.
@@ -2221,6 +2227,12 @@ run_child_suite "tests/test-session-test-gate-check-merge.sh" \
 run_child_suite "tests/test-bl335-additional-required-carry.sh" \
   "tests/test-bl335-additional-required-carry.sh: additional_required carried across SessionStart, never pre-satisfied" \
   "BL-335 additional_required carry tests FAILED (run tests/test-bl335-additional-required-carry.sh for details)"
+# BL-356: the MCP session ledger is resolved from $CLAUDE_PROJECT_DIR in every
+# reader and writer, so a linked worktree or a subdirectory reads the session's
+# ledger, not its own; unset, the working directory as before.
+run_child_suite "tests/test-bl356-ledger-project-dir.sh" \
+  "tests/test-bl356-ledger-project-dir.sh: the session ledger is the root's from a worktree and a subdirectory; cwd fallback unchanged" \
+  "BL-356 ledger-root tests FAILED (run tests/test-bl356-ledger-project-dir.sh for details)"
 
 # ----------------------------------------------------------------
 # Process-checklist / pending-approval / poc-modes (BL-035 C)
