@@ -37,9 +37,10 @@
 #   P10 check-versions.sh: the row names the entries without the policy and
 #       offers the refresh; a missing entry and a refresh each get a clause
 #   P11 a generator without onFailure (an older Claude Code) KEEPS a registered
-#       onFailure=block: the refresh adds or strengthens a policy, never
-#       loosens one (review round 3); P11b the same over a stale timeout —
-#       the timeout is refreshed, the line shows before->after and the kept
+#       onFailure=block: a field the generated entry carries is followed, a
+#       field it lacks is kept, so no onFailure emitted cannot strip a block
+#       (review round 3); P11b the same over a stale timeout — refreshed, the
+#       line shows before->after and the kept
 #       field; P12 the reviewer's scenario (WARNING "Claude Code not found on
 #       PATH", no onFailure emitted): nothing loosened
 #   P13 a generator that refuses at session start is a row, never silence

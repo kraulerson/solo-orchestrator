@@ -28598,7 +28598,8 @@ currency rows, the adoption render, and a measurement that the rule loads on the
 **Logged:** 2026-11-16 (issue #535, filed 2026-11-10)
 **Category:** Defect (Guardrails integration)
 **Severity:** Medium
-**Status:** Open
+**Status:** Closed — shipped 2026-12-03 (PR #537, commits `874e92c1`, `1865692d`, `7dea06ae`; main `93097ccb`
+merged into the branch as `4cda51a5`)
 
 **What.** Development Guardrails 4.5.0 (CDF PR #50, merged 2026-11-10) makes its blocking hooks fail closed:
 `generate_settings_json` in the clone's `scripts/_shared.sh` emits `"timeout"` (30; `verification-gate` 600) and
@@ -28659,24 +28660,47 @@ routed `legacy`. The BL-320 cases that pinned 4.4.0 as "at the minimum" now pin 
 4.6.0) or the pick floor (X1, X2, G1–G3, W9/W10/W13 at 4.4.0), none weaker;
 `tests/test-bl375-cdf-hook-policy.sh` H1–H4 pin the split and its six mutants.
 
-**Review round 3 (2026-11-16, adversarial review of `1865692d`).** The refresh only ADDS or STRENGTHENS a
-policy: a field the generated entry carries is set, a field it lacks keeps the registered value — never `del`
-(`# BL-375-POLICY-DIFF`, `# BL-375-POLICY-REFRESH`). Measured: with the real 4.5.0 clone and no `claude` on PATH
-the generator warns `Claude Code not found on PATH` and emits no `onFailure`; the round-2 refresh wrote
-`onFailure=none` over four fail-closed entries with rc 0 — a loosening no pre-BL-375 code could do. Each `~` line
-now shows before→after (`timeout=5->30 onFailure=block (kept onFailure=block: the generator emitted none)`).
-The session-start row no longer stops at the floor: the registration check runs whatever the version and its
-result is appended to the below-floor row with the refresh offered (`# BL-375-CV-FLOOR-WORK`); a generator that
-refuses at session start is a row — `hook registrations could not be checked: Guardrails generator: ERROR …` —
-never silence (`# BL-375-CV-GEN-ERR`); a refresh is "a stale failure policy (timeout or onFailure)", not
-"without its failure policy"; `docs/builders-guide.md` (shipped to every project) names the two floors.
+**Review round 3 (2026-11-16, adversarial review of `1865692d`).** The refresh follows the generated entry's `timeout`
+and `onFailure` when it carries them (in either direction) and keeps a field it lacks, never `del` — so a generator
+that emits no `onFailure` cannot strip a registered `block` (`# BL-375-POLICY-DIFF`, `# BL-375-POLICY-REFRESH`).
+Measured: with the real 4.5.0 clone and no `claude` on PATH the generator warns `Claude Code not found on PATH` and
+emits no `onFailure`; the round-2 refresh wrote `onFailure=none` over four fail-closed entries with rc 0 — a loosening
+no pre-BL-375 code could do. Each `~` line now shows before→after
+(`timeout=5->30 onFailure=block (kept onFailure=block: the generator emitted none)`). The session-start row no longer
+stops at the floor: the registration check runs whatever the version and its result is appended to the below-floor row
+with the refresh offered (`# BL-375-CV-FLOOR-WORK`); a generator that refuses at session start is a row —
+`hook registrations could not be checked: Guardrails generator: ERROR …` — never silence (`# BL-375-CV-GEN-ERR`); a
+refresh is "a stale failure policy (timeout or onFailure)", not "without its failure policy"; `docs/builders-guide.md`
+(shipped to every project) names the two floors.
 
-**Merge condition.** This must not merge until CDF main's `FRAMEWORK_VERSION` reads 4.6.0 and this host's clone has
-pulled it — CDF tags no 4.x minors (`gh api repos/kraulerson/claude-dev-framework/tags`: v4.0.0, v3.0.0, v2.2.0,
-v1.0.0; main reads 4.5.0 on 2026-11-16 via `gh api repos/kraulerson/claude-dev-framework/contents/FRAMEWORK_VERSION`).
-Until then `session-version-check.sh` tells every 4.5.0 host it is below the floor at each session start, with
-nothing to install. Related: `## BL-320:` (the registration this corrects) and `## BL-374:` (the Solo-side runaway
-safeguard, filed on another branch).
+**Merge condition (satisfied 2026-12-03).** This was held until CDF main's `FRAMEWORK_VERSION` read 4.6.0 and this
+host's clone had pulled it; on 2026-11-16 CDF had tagged no 4.x minor
+(`gh api repos/kraulerson/claude-dev-framework/tags`: v4.0.0, v3.0.0, v2.2.0, v1.0.0) and main read 4.5.0. Satisfied:
+CDF PR #59 merged as `d4e6f39` with `FRAMEWORK_VERSION` 4.6.0, tags v4.5.0 and v4.6.0 now exist, and
+`~/.claude-dev-framework` is at `d4e6f39`. Until then `session-version-check.sh` told every 4.5.0 host it was below
+the floor at each session start, with nothing to install. Related: `## BL-320:` (the registration this corrects) and
+`## BL-374:` (the Solo-side runaway safeguard, filed on another branch).
+
+**Closed (2026-12-03).** Main (`93097ccb`) merged into the branch as `4cda51a5` and the tip re-reviewed under the real
+Guardrails 4.6.0 clone: the generator's twelve entries land whole, including `hooks/runaway-scan.sh` on SessionStart
+and Stop with `timeout` 10 and no `onFailure`, exactly as generated; a second run registers nothing and refreshes
+nothing; the refresh keeps `onFailure=block` where the generator emits none; a 4.6.0 project is up to date and a 4.5.0
+project gets the documented floor row and the update offer; CDF's `merge_hooks_into_settings` is never run by Solo's
+refresh path, so the two cannot fight. Suite `tests/test-bl375-cdf-hook-policy.sh` 42/0 (3/39 on the pre-BL-375 tree);
+31 further suites that name `guardrails.sh`, the registration or the floors green; run-lints 17/17. Unit-lane array
+after the merge: 274 entries, no duplicates.
+
+**Residuals (2026-12-03).** (1) `scripts/check-versions.sh`'s `# BL-375-CV-GEN-ERR` arm reads the generator's stderr
+only when it returns non-zero, so a generator WARNING on rc 0 (a `claude` on PATH older than 2.1.295) never reaches
+the session-start row; `refresh-guardrails.sh` does show it. Low reach: inside Claude Code a missing `claude` is the
+ERROR path, which is surfaced. Smallest fix: on rc 0, append any `Guardrails generator: WARNING` line from the stderr
+file to the row. (2) The refresh sets `timeout` to the Guardrails' value in either direction (a hand-tuned longer
+timeout is replaced at every refresh, as CDF's own `sync.sh` does); and `onFailure` likewise follows any value the
+generator carries — today's generators emit `block` or nothing, so nothing weakens in practice, but a refresh that
+refused to weaken `onFailure` would be a code change, not a property the code has; the comments and this entry now say
+so. (3) Check mode (`# BL-375-CHECK-REFRESH`) prints `unique` lines of name, timeout and onFailure, so one hook stale
+under two events with equal values is listed once while the apply refreshes two, and with unequal values the name
+appears twice; cosmetic — put the event in the line or dedupe names in `check-versions.sh`.
 
 ## BL-376: `lint-runner-label.sh` reads two named workflow files — a third workflow file is neither checked nor failed by name
 

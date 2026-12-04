@@ -218,9 +218,11 @@ _gr_reg_fail() { echo "[FAIL] $1. Nothing was registered." >&2; }
 # or reordered; a Guardrails entry already registered has its own timeout and
 # onFailure REFRESHED in place when they differ from the generated entry's
 # (absent counts as different), and nothing else on it is touched. CDF's own
-# merge cannot be reused: it replaces the whole `hooks` key, which drops
-# Solo's hooks and the user's. Removing entries for hooks a release dropped,
-# and the deny rules, stay `## BL-319:`'s.
+# merge (`merge_hooks_into_settings`: keeps the project's hooks since 4.4.4,
+# carries onFailure since 4.6.0) removes and re-groups the Guardrails
+# entries, while Solo never removes or reorders one — so it is not reused.
+# Removing entries for hooks a release dropped, and the deny rules, stay
+# `## BL-319:`'s.
 #
 # The generator's stderr is kept (`## BL-375:`): each line is shown as
 # "Guardrails generator: …" — 4.5.0's WARNING that the policy was not written,
@@ -326,9 +328,10 @@ soif_cdf_register_hooks() {
   # `## BL-375:` then, on every entry of the event that runs the refreshed
   # hook's file (any spelling, any matcher): its timeout and onFailure become
   # the generated entry's where the generated entry carries them; a field it
-  # lacks is KEPT — the refresh adds or strengthens a policy, never loosens one
-  # (review round 3) — and nothing else on the entry, in its group or in its
-  # event is touched.
+  # lacks is KEPT — timeout and onFailure follow the generated value when the
+  # entry carries one, so a generator that emits no onFailure (an old or
+  # missing claude) cannot strip a registered block (review round 3) — and
+  # nothing else on the entry, in its group or in its event is touched.
   prog="$prog"' | reduce $ref[] as $r (.; .hooks[$r.event] |= map(if (.hooks | type) == "array" then .hooks |= map(if ((.command // "") | tostring | contains($r.name)) then (if ($r.entry | has("timeout")) then .timeout = $r.entry.timeout else . end | if ($r.entry | has("onFailure")) then .onFailure = $r.entry.onFailure else . end) else . end) else . end))'   # BL-375-POLICY-REFRESH
   tmp="$(mktemp "$st.XXXXXX")" || { _gr_reg_fail "could not create a temporary file beside .claude/settings.json"; return 1; }
   perm="$(stat -c '%a' "$st" 2>/dev/null || stat -f '%Lp' "$st" 2>/dev/null || echo 644)"
