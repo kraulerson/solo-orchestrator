@@ -26,10 +26,21 @@
 #   not sourced by any scaffold-shipped script, so it has no effect on the
 #   scaffold source-closure check (tests/test-scaffold-source-closure.sh).
 #
+# THE WATCHDOG (`## BL-374:`)
+#   Each lint runs through scripts/lib/run-limited-wrap.sh: under the Development
+#   Guardrails' cdf_run_limited — its whole process tree killed after
+#   SOIF_RUN_LIMIT seconds (default 3600; the wrapper's header says why) — when
+#   the clone at ${CDF_HOME:-~/.claude-dev-framework} is 4.6.0 or later, and
+#   plainly, after one absence line on stderr, below that. A killed lint prints
+#   `KILLED (limit Ns)  <name>` where PASS/FAIL would be, the summary counts it
+#   apart from "failed", and the sweep still exits 1. 2026-11-11 is why: an
+#   unattended harness's `sh` spun for 13 h with nothing watching.
+#
 # EXIT STATUS
 #   0  every scanned lint passed
-#   1  at least one lint failed (each failing lint is named in the summary; the
+#   1  at least one lint failed or was killed (each is named in the summary; the
 #      operator re-runs `bash scripts/<name>` to see the detail)
+#   2  SOIF_RUN_LIMIT is not a whole number of seconds above 0 (nothing ran)
 #
 # TESTABILITY
 #   An optional first argument overrides the lint directory (default: this
@@ -47,13 +58,20 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 LINT_DIR="${1:-$SCRIPT_DIR}"
 
+# The lints come from LINT_DIR; the wrapper always from this script's own lib/,
+# so a stub lint dir (tests) still runs under the real watchdog wiring.
+# shellcheck source=lib/run-limited-wrap.sh
+. "$SCRIPT_DIR/lib/run-limited-wrap.sh" || exit 2   # BL-374-LINTS-SOURCE
+
 # Parametrized tool, not a repo lint (bare exit 2 on missing HTML arg); skip it.
 EXCLUDE="lint-uat-scenarios.sh"
 
 total=0
 passed=0
 failed=0
+killed=0
 failed_names=""
+killed_names=""
 
 for lint in "$LINT_DIR"/lint-*.sh; do
   # bash 3.2 has no nullglob: if nothing matched, the literal pattern survives
@@ -63,9 +81,15 @@ for lint in "$LINT_DIR"/lint-*.sh; do
   [ "$name" = "$EXCLUDE" ] && continue
 
   total=$((total + 1))
-  if bash "$lint" >/dev/null 2>&1; then
+  rc=0
+  soif_run_limited "$SOIF_RUN_LIMIT" -- bash "$lint" >/dev/null 2>&1 || rc=$?   # BL-374-LINTS-CHILD
+  outcome="$(soif_run_limited_outcome "$rc" "$SOIF_RUN_LIMIT")"
+  if [ "$rc" -eq 0 ]; then
     printf 'PASS  %s\n' "$name"
     passed=$((passed + 1))
+  elif [ -n "$outcome" ]; then
+    printf '%s  %s\n' "$outcome" "$name"   # BL-374-LINTS-NAMED
+    killed=$((killed + 1)); killed_names="$killed_names $name"   # BL-374-LINTS-KILLED-COLLECT
   else
     printf 'FAIL  %s\n' "$name"
     failed=$((failed + 1)); failed_names="$failed_names $name"  # RUN-LINTS-FAIL-COLLECT
@@ -73,11 +97,16 @@ for lint in "$LINT_DIR"/lint-*.sh; do
 done
 
 echo "----"
-if [ "$failed" -eq 0 ]; then
+if [ "$failed" -eq 0 ] && [ "$killed" -eq 0 ]; then
   echo "run-lints: $total lints — $passed passed, 0 failed"
   exit 0
 fi
 
-echo "run-lints: $total lints — $passed passed, $failed failed —$failed_names"
+if [ "$killed" -eq 0 ]; then
+  echo "run-lints: $total lints — $passed passed, $failed failed —$failed_names"
+else
+  echo "run-lints: $total lints — $passed passed, $failed failed, $killed killed (watchdog, limit ${SOIF_RUN_LIMIT}s) —$failed_names$killed_names"   # BL-374-LINTS-SUMMARY
+  echo "a killed lint ran past SOIF_RUN_LIMIT=${SOIF_RUN_LIMIT}s and its whole process tree was ended: a hang, or a limit too low for it"
+fi
 echo "re-run a failing lint directly to see detail: bash scripts/<name>"
 exit 1

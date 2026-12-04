@@ -361,6 +361,16 @@ PROVEOF
     # the direct child left ~159 orphaned claude processes — the TERM/KILL
     # goes to the whole group. No `timeout`/`gtimeout` on the reference host
     # (macOS), hence the bash-native poll loop.
+    # `## BL-374:` this loop stays beside the Guardrails' cdf_run_limited
+    # (scripts/run-limited.sh, 4.6.0), which Solo's aggregator and lint sweep
+    # use through scripts/lib/run-limited-wrap.sh. A review must be bounded on
+    # every host this generator runs on, and the wrapper runs a child PLAINLY
+    # when the clone is absent or below 4.6.0 — the CI unit lane, where
+    # tests/test-bl128-review-generator-headless.sh T-timeout-kills-group runs,
+    # has no such clone. Routing the review through the wrapper would have put
+    # this kill behind a fallback that is this loop anyway. Both stay, one
+    # owner each: the Guardrails bound what the runners start, this loop bounds
+    # the `claude -p` it starts itself.
     _bl128_log="${TEMP_DIR}/${reviewer}-run.log"
     _bl128_status="complete"
     set -m
