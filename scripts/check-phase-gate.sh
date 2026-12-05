@@ -1097,7 +1097,11 @@ _cpg_check_accumulation() {
   # early — and `none` is exactly the verdict a corrupt ledger produces for a
   # project whose only declaration lived there. Placing this after the resolution
   # meant it never printed in the one case it exists for.
-  if [ -f ".claude/tool-usage.json" ] && ! accum_json_readable ".claude/tool-usage.json"; then
+  # `## BL-356:` the same ledger accum_requirement_state reads: the session's,
+  # named from the session's root when this runs under a hook, the working
+  # directory's when it runs on its own (grep BL-356-LEDGER-ROOT).
+  local ledger="${CLAUDE_PROJECT_DIR:+$CLAUDE_PROJECT_DIR/}.claude/tool-usage.json"   # BL-356-LEDGER-ROOT-PHASE
+  if [ -f "$ledger" ] && ! accum_json_readable "$ledger"; then
     echo -e "${YELLOW}[WARN]${NC} $label accumulation: .claude/tool-usage.json does not parse and was skipped. It is session scratch that SessionStart rewrites, so it does not block — but if it carried this project's only Qdrant declaration, the requirement is not being seen."   # BL-233-WPB-LEDGER-SKIPPED
   fi
 

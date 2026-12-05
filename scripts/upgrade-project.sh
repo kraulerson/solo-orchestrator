@@ -205,8 +205,9 @@ _refresh_cdf_assets_solo() {
     # `## BL-320:` (c2) a release that adds a Guardrails hook (4.4.0's
     # record-approval.sh) runs only once .claude/settings.json registers it;
     # the refresh above copies files only. Add the entries the manifest's
-    # activeHooks call for and the file lacks — never removing, reordering or
-    # rewriting one — and name each. Non-fatal here, like the refresh.
+    # activeHooks call for and the file lacks, and (`## BL-375:`) refresh the
+    # failure policy of the Guardrails entries already there — never removing
+    # or reordering one — and name each. Non-fatal here, like the refresh.
     if [ -f "$SCRIPT_DIR/lib/guardrails.sh" ] && [ -d "$_up_cdf" ]; then
       soif_cdf_register_hooks "$PROJECT_ROOT" "$_up_cdf" || print_warn "Guardrails hook registrations not checked (non-fatal — upgrade continues); the reason is above"   # BL-320-UP-REGISTER
     fi
@@ -1030,13 +1031,31 @@ _run_idempotent_backfill() {
       if [ -e "$_bl088_dst" ] && [ "$_bl088_src" -ef "$_bl088_dst" ]; then
         continue
       fi
+      # `## BL-377:` fix bullet 4, option A (Karl, 2026-12-01). This copy can
+      # bring a test-file classifier the project's test-debt baseline was not
+      # censused with (PR #542 taught it the Swift and Kotlin Multiplatform
+      # layouts), and such a baseline lists test files as untested — "a file
+      # in it that you change has to leave it" then applies to test files.
+      # The upgrade never re-baselines unasked; it says so, once, with the
+      # command, when BOTH hold: this copy CHANGES scripts/lib/tdd-classify.sh
+      # (compared BEFORE the cp — an absent destination fails cmp, so a
+      # first-time copy counts) AND a .claude/test-debt.json exists to be
+      # stale. What is copied, and when, is unchanged.
+      _bl088_classifier_changed=0
+      if [ "$_bl088_rel" = "lib/tdd-classify.sh" ] && ! cmp -s "$_bl088_src" "$_bl088_dst" 2>/dev/null; then _bl088_classifier_changed=1; fi   # BL-377-REBASELINE-NOTE
       cp "$_bl088_src" "$_bl088_dst"
       case "$_bl088_rel" in
         run-phase3-validation.sh) chmod +x "$_bl088_dst" ;;  # exec'd by the gate
       esac
       print_ok "scripts/$_bl088_rel backfilled (BL-088 source-closure)"
+      if [ "$_bl088_classifier_changed" -eq 1 ] && [ -f .claude/test-debt.json ]; then   # BL-377-REBASELINE-TESTDEBT
+        print_warn "scripts/lib/tdd-classify.sh changed with this upgrade: the test-file classifier is no longer the one .claude/test-debt.json was written with (BL-377)."
+        print_warn "  That baseline may list test files as untested implementation, and \"a file in it that you change has to leave it\" then applies to test files."
+        print_warn "  This upgrade never re-baselines. To re-census through the classifier it just installed (the rewrite keeps the ledger's audit row), run from this project's folder:"
+        print_warn "    bash \"$SCRIPT_DIR/lib/adopt/adopt-test-debt.sh\" --write --root ."   # lint-module-dependencies: allow operator-facing prose, the re-baseline command the BL-377 note prints; core sources and runs nothing from the adoption module here
+      fi
     done
-    unset _bl088_rel _bl088_src _bl088_dst _bl088_list
+    unset _bl088_rel _bl088_src _bl088_dst _bl088_list _bl088_classifier_changed
   fi
 )
 }

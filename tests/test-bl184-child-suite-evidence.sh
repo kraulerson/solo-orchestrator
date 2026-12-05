@@ -56,6 +56,11 @@ mkdir -p "$FX/tests" "$FX/scripts"
 # The slice runs the CDF preflight (`|| true`); stub it so the fixture root
 # stays silent and the assertions below see only driver output.
 printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$FX/scripts/check-cdf-preflight.sh"
+# `## BL-374:` run_child_suite sources scripts/lib/run-limited-wrap.sh (which
+# sources guardrails.sh beside it) from the fixture root: plant the REAL files,
+# so the slice runs its children exactly as the aggregator does.
+mkdir -p "$FX/scripts/lib"
+cp "$REPO_ROOT/scripts/lib/run-limited-wrap.sh" "$REPO_ROOT/scripts/lib/guardrails.sh" "$FX/scripts/lib/"
 
 # ---------------------------------------------------------------
 # The slice: real aggregator, line 1 .. # BL-184-CHILD-EVIDENCE-END
