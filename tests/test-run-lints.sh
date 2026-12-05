@@ -90,7 +90,14 @@ else
 fi
 
 # ── T-mutation: neuter the failure-collection line in a COPY ─────────────────
-copy="$(mktemp)"
+# `## BL-374:` the runner sources lib/run-limited-wrap.sh (which sources
+# guardrails.sh) from its OWN directory, so the mutant lives in a scratch
+# scripts/ with the real lib files beside it — a bare mktemp copy would exit 2
+# before its loop ran, and that rc≠0 would read as "mutation ineffective".
+copy_dir="$(mktemp -d)"
+mkdir -p "$copy_dir/lib"
+cp "$REPO_ROOT/scripts/lib/run-limited-wrap.sh" "$REPO_ROOT/scripts/lib/guardrails.sh" "$copy_dir/lib/"
+copy="$copy_dir/run-lints.sh"
 sed 's/.*# RUN-LINTS-FAIL-COLLECT.*/    : # neutered for mutation test/' "$RUNNER" > "$copy"
 if diff -q "$RUNNER" "$copy" >/dev/null 2>&1; then
   fail "T-mutation: marker line present and mutated" \
@@ -113,7 +120,7 @@ else
   fail "T-mutation: intact runner propagates failure (GREEN)" "rc=$rc"
 fi
 
-rm -rf "$stub_dir" "$copy"
+rm -rf "$stub_dir" "$copy_dir"
 
 echo "Results: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

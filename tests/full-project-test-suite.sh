@@ -1,6 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# `## BL-374:` Ctrl-C. cdf_run_limited runs each child in its own process
+# group, so a terminal SIGINT reaches this runner and the child's wrapper
+# subshell — which exits 130 by its own trap — but not the child. Bash reads a
+# foreground command that exited normally with 130 as "it handled the signal"
+# and runs on; without this trap an interrupted child was counted as a plain
+# FAIL, left running (its sidecar watches this runner, still alive) and the
+# next child started. The trap ends the run; the orphan's sidecar then sees
+# its launcher gone and ends it within a few seconds. Its one line goes to fd
+# 9, a copy of this runner's stderr: bash runs the pending trap at the next
+# command boundary INSIDE the wrapper call, whose `> "$SUITE_CHILD_LOG" 2>&1`
+# is still in force there, so `>&2` would land the line in the child's log
+# (measured). `|| :` keeps a runner whose stderr is closed from dying here.
+exec 9>&2 || :
+trap 'echo "[INTERRUPTED] SIGINT reached the runner — stopping; the watchdog ends the running child as launcher-gone" >&9; exit 130' INT   # BL-374-AGG-SIGINT-TRAP
+
 # Solo Orchestrator — Full New-Project Test Suite
 # Tests the complete init flow across all platform/language/track combinations
 # from a normal technical user's standpoint.
@@ -18,6 +33,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_DIR=$(mktemp -d)
 
+# `## BL-374:` the watchdog's ledger row (one per kill) lands in THIS repo's
+# .claude/, which is gitignored, whatever the cwd — cwd-relative it is dropped
+# where no .claude/ exists and lands in ~/.claude/ from $HOME. A preset wins.
+export CDF_WATCHDOG_LEDGER="${CDF_WATCHDOG_LEDGER:-$SCRIPT_DIR/.claude/watchdog.jsonl}"   # BL-374-AGG-LEDGER
+
 # BL-096-CDF-PREFLIGHT (F9): report an absent ~/.claude-dev-framework AT
 # ENTRY with the exact clone line — previously a fresh host failed DEEP in
 # the scaffold tests with no hint. Warn-and-continue (`|| true`) is load-
@@ -27,6 +47,9 @@ bash "$SCRIPT_DIR/scripts/check-cdf-preflight.sh" || true
 PASS=0
 FAIL=0
 WARN=0
+# `## BL-374:` children the watchdog ended (exit 124 at the limit, 125 launcher
+# gone), counted apart from FAIL; the exit code carries both.
+KILLED=0
 RESULTS=""
 
 # Colors
@@ -53,6 +76,15 @@ warn() {
   WARN=$((WARN + 1))
   echo -e "${YELLOW}  [WARN]${NC} $1"
   RESULTS+="WARN|$1\n"
+}
+
+# `## BL-374:` a child the watchdog ended — exit 124 at the limit, 125 when this
+# runner was gone — is KILLED, never folded into FAIL: its own count, its own
+# [KILLED] line, its own block in the summary. The exit code still carries it.
+killed() {
+  KILLED=$((KILLED + 1))
+  echo -e "${RED}  [KILLED]${NC} $1"
+  RESULTS+="KILLED|$1\n"
 }
 
 section() {
@@ -120,6 +152,16 @@ SUITE_CHILD_MARKER_LINES="${SUITE_CHILD_MARKER_LINES:-25}"
 # TEST 5+ reach into it.
 SUITE_CHILD_LOG="$(mktemp)"
 
+# `## BL-374:` every child runs under the Development Guardrails' watchdog when
+# the clone at ${CDF_HOME:-~/.claude-dev-framework} is 4.6.0 or later: killed
+# as a whole process tree after SOIF_RUN_LIMIT seconds (default 3600 — the
+# wrapper's header says why) and reported as KILLED by name, apart from FAIL.
+# Below 4.6.0 the wrapper prints one absence line and the children run as
+# before. The source line sits inside the BL-184 slice on purpose:
+# run_child_suite calls the wrapper, so tests/test-bl184-child-suite-evidence.sh
+# plants it (and guardrails.sh, which it sources) in its fixture root too.
+. "$SCRIPT_DIR/scripts/lib/run-limited-wrap.sh" || exit 2   # BL-374-AGG-SOURCE
+
 run_child_suite() {
   local rel="$1"; shift
   local pass_label="$1"; shift
@@ -130,15 +172,31 @@ run_child_suite() {
   if [ "${1:-}" = "--" ]; then shift; fi
   [ -n "$fail_label" ] || fail_label="$rel FAILED (run for details)"
 
-  local rc=0
-  bash "$SCRIPT_DIR/$rel" "$@" > "$SUITE_CHILD_LOG" 2>&1 || rc=$?
+  local rc=0 outcome=""
+  soif_run_limited "$SOIF_RUN_LIMIT" -- bash "$SCRIPT_DIR/$rel" "$@" > "$SUITE_CHILD_LOG" 2>&1 || rc=$?   # BL-374-AGG-CHILD
 
   if [ "$rc" -eq 0 ]; then
     pass "$pass_label"
     return 0
   fi
 
-  fail "$fail_label"
+  # `## BL-374:` a signal to the child's wrapper alone (its INT/TERM traps exit
+  # 130/143) is not a child failure: say so, stop, let the sidecar end the child.
+  if [ "$SOIF_RUN_LIMITED_MODE" = present ]; then
+    case "$rc" in 130|143) echo "  [INTERRUPTED] $rel — the child's watchdog wrapper was signalled (exit $rc); it ends the child as launcher-gone. Stopping." >&2; exit 130 ;; esac   # BL-374-AGG-INTERRUPTED
+  fi
+
+  # `## BL-374:` 124 and 125 are the watchdog's only when its sidecar said so in
+  # the child's captured stderr (it followed the redirect above) — a child can
+  # exit 124 on its own, and twelve suites exit with a failure COUNT. The replay
+  # below then ends with that `[WATCHDOG] KILLED reason=…` line.
+  outcome="$(soif_run_limited_outcome "$rc" "$SOIF_RUN_LIMIT")"   # BL-374-AGG-OUTCOME
+  [ -z "$outcome" ] || grep -q '\[WATCHDOG\] KILLED reason=' "$SUITE_CHILD_LOG" || { outcome=""; fail_label="$fail_label (exit $rc, not the watchdog's)"; }   # BL-374-AGG-KILL-EVIDENCE
+  if [ -n "$outcome" ]; then
+    killed "$fail_label — $outcome"   # BL-374-AGG-NAMED
+  else
+    fail "$fail_label"
+  fi
   printf '%s\n' "    +-- captured output BEGIN: $rel (exit $rc) --"
   awk -v maxt="$SUITE_CHILD_TAIL_LINES" -v maxm="$SUITE_CHILD_MARKER_LINES" '
     BEGIN {
@@ -1049,6 +1107,13 @@ run_child_suite "tests/test-bl320-approval-schema2.sh" \
 run_child_suite "tests/test-bl375-cdf-hook-policy.sh" \
   "BL-375: Guardrails entries registered whole with their failure policy, registered entries refreshed in place, the generator's stderr kept" \
   "BL-375 cdf-hook-policy tests FAILED (run tests/test-bl375-cdf-hook-policy.sh for details)"
+# BL-374: after the 2026-11-11 kernel panic — an unattended harness's `sh` spun
+# for 13 h with nothing in this repository watching — this aggregator's children
+# and the lint sweep run under the Guardrails' cdf_run_limited (4.6.0) through
+# scripts/lib/run-limited-wrap.sh; a kill is KILLED by name, never a plain FAIL.
+run_child_suite "tests/test-bl374-run-limited-wiring.sh" \
+  "BL-374: children and lints run under the Guardrails' watchdog when the clone is 4.6.0+, an absent clone is said once, a kill is KILLED (limit) by name" \
+  "BL-374 run-limited-wiring tests FAILED (run tests/test-bl374-run-limited-wiring.sh for details)"
 # BL-318 G2: after an adoptee's assessment resume.sh printed the classic prompt,
 # not Phase 0's, because branch 2 required no PRODUCT_MANIFESTO.md; and that
 # prompt filled three fields with CLAUDE.md's Context Health Check paragraph.
@@ -3618,17 +3683,33 @@ echo ""
 echo -e "${BOLD}Results:${NC}"
 echo -e "  ${GREEN}PASS: $PASS${NC}"
 echo -e "  ${RED}FAIL: $FAIL${NC}"
+# `## BL-374:` the watchdog's count is shown only where a watchdog ran; in
+# absent mode the summary reads exactly as before.
+if [ "$SOIF_RUN_LIMITED_MODE" = present ]; then
+  echo -e "  ${RED}KILLED: $KILLED${NC} (children the watchdog ended: exit 124 at the ${SOIF_RUN_LIMIT}s limit, 125 launcher gone)"   # BL-374-AGG-TALLY
+fi
 echo -e "  ${YELLOW}WARN: $WARN${NC}"
-echo -e "  Total: $((PASS + FAIL + WARN))"
+echo -e "  Total: $((PASS + FAIL + WARN + KILLED))"
 echo ""
 
-if [ $FAIL -eq 0 ]; then
+if [ $((FAIL + KILLED)) -eq 0 ]; then
   echo -e "${GREEN}${BOLD}ALL TESTS PASSED${NC}"
 else
-  echo -e "${RED}${BOLD}$FAIL FAILURE(S) DETECTED${NC}"
-  echo ""
-  echo "Failures:"
-  echo -e "$RESULTS" | grep "^FAIL" | sed 's/FAIL|/  • /'
+  if [ "$SOIF_RUN_LIMITED_MODE" = present ]; then
+    echo -e "${RED}${BOLD}$FAIL FAILURE(S) DETECTED, $KILLED KILLED BY THE WATCHDOG${NC}"
+  else
+    echo -e "${RED}${BOLD}$FAIL FAILURE(S) DETECTED${NC}"
+  fi
+  if [ $FAIL -gt 0 ]; then
+    echo ""
+    echo "Failures:"
+    echo -e "$RESULTS" | grep "^FAIL" | sed 's/FAIL|/  • /'
+  fi
+  if [ $KILLED -gt 0 ]; then
+    echo ""
+    echo "Killed by the watchdog (exit 124 at the limit, 125 launcher gone; raise SOIF_RUN_LIMIT only for a child that legitimately runs longer):"
+    echo -e "$RESULTS" | grep "^KILLED" | sed 's/KILLED|/  • /'
+  fi
 fi
 
 if [ $WARN -gt 0 ]; then
@@ -3645,4 +3726,4 @@ echo ""
 echo "Test directory cleaned up: $TEST_DIR"
 echo ""
 
-exit $FAIL
+exit $((FAIL + KILLED))   # BL-374-AGG-EXIT

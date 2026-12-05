@@ -72,6 +72,11 @@ test-logs/
 # A SIGKILL can leave one; committed, it would hold every clone's writers.
 .claude/*.json.lock
 .claude/tool-usage.json.lock.break
+# `## BL-374:` the Development Guardrails' watchdog ledger — one JSON row per
+# child that tests/full-project-test-suite.sh or scripts/run-lints.sh had the
+# watchdog kill (the runners pin it here; the Guardrails write it cwd-relative).
+# Evidence of a run, never tracked.
+.claude/watchdog.jsonl
 
 # `unit-shard` installs jsdom with `npm install --no-save` for the BL-263/BL-264
 # behavioural cases (see .github/workflows/tests.yml). `--no-save` keeps

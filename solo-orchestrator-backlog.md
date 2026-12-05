@@ -29429,9 +29429,8 @@ before the assessment and the Phase 0 prompt ("THIS PROJECT WAS ADOPTED, NOT SCA
 **Severity:** High — on 2026-11-11 an unattended review's harness left a single-threaded `sh` spinning for 13 h 20 m
 (39,285 s CPU) until the host kernel-panicked with its `data.kalloc.1024` zone exhausted; nothing in this repository
 watched, limited or killed it, and the Bash tool's own 600 s timeout stops only the direct child
-**Status:** Open — build waits on Guardrails 4.6.0 (`scripts/run-limited.sh`, `hooks/runaway-scan.sh`); the version
-floor that makes the hook reach projects ships in PR #537 (`## BL-375:`, the entry that PR adds; not on main until it
-merges)
+**Status:** Closed — shipped 2026-12-05 (PR #545, commits `5ed12205`, `b53fbfbf`; branched from main `281c0777`, the
+PR #537 merge that put the 4.6.0 floor on main)
 
 **What.** Karl's ruling 2026-11-12: the generic parts live in Development Guardrails — a watchdog library, a
 `run-limited` command and an orphan-scan hook (its issue #54, branch `feat/runaway-safeguard`, target v4.6.0) — and
@@ -29471,3 +29470,67 @@ contract text is that session's message of 2026-11-12, quoted above verbatim. Zo
 under `cdf_run_limited`, a fixture child that outlives its limit is killed as a process tree and reported as exit 124
 by name, and a host below 4.6.0 prints the one-line absence notice; CLAUDE.md carries the bullet; a mutation proof
 per decision line; the fast-path branch's re-review has run under it.
+
+**Closed (2026-12-05).** Shipped on PR #545 in two commits. `5ed12205`: `scripts/lib/run-limited-wrap.sh` probes the
+Guardrails clone (`CDF_HOME`, else `~/.claude-dev-framework`) once (`# BL-374-WRAP-CLONE`, `# BL-374-WRAP-FILE`,
+`# BL-374-WRAP-VERSION-READ`, `# BL-374-WRAP-MIN` at 4.6.0) and gives both runners `soif_run_limited` and
+`soif_run_limited_outcome`; with the clone present each child runs under `cdf_run_limited` with `SOIF_RUN_LIMIT`
+(default 3600 s, `# BL-374-LIMIT-DEFAULT`; `## BL-350:`'s legs measure under 720 s, so the default bounds a hang, not a
+slow suite) after one `[WATCHDOG] present` line (`# BL-374-WRAP-PRESENT`); absent or below 4.6.0, children run plainly
+after one `[WATCHDOG] absent` line naming the remedy (`# BL-374-WRAP-RUN-PLAIN`, `# BL-374-WRAP-NOTICE`) — loud, not
+fail-closed, because the CI unit lane has no clone. `tests/full-project-test-suite.sh` reports a kill as
+`[KILLED] … KILLED (limit Ns)` and counts it apart from FAIL (`# BL-374-AGG-NAMED`, `# BL-374-AGG-TALLY`,
+`# BL-374-AGG-EXIT`); `scripts/run-lints.sh` prints `KILLED (limit Ns)  <lint>` and counts it apart from "failed"
+(`# BL-374-LINTS-NAMED`, `# BL-374-LINTS-SUMMARY`). Direction (2) resolved as "both stay, one owner each":
+`run-reviews.sh`'s `# BL-128-REVIEW-WATCHDOG` bounds the `claude -p` it starts itself on every host, including CI, where
+the wrapper would run the review plainly; the comment at that marker says so (the Direction asked for the file header;
+the rationale sits at the marker instead). CLAUDE.md ENVIRONMENT TRAPS carries the bullet, with the
+`/bin/bash -c '. … run-limited.sh && cdf_run_limited 600 -- …'` spelling (the agent shell is a non-interactive zsh,
+where `set -m` cannot be enabled). `b53fbfbf`, the review round (pr-adversary, fable, max, fresh clones): the MAJOR was
+that Ctrl-C no longer stopped either runner — the child lives in its own process group, the wrapper subshell's INT trap
+returned 130, and the loop recorded FAIL and started the next child, orphaning the first. Fix: both runners `exec 9>&2`
+and trap INT to exit 130 (`# BL-374-AGG-SIGINT-TRAP`, `# BL-374-LINTS-SIGINT-TRAP`) and read a child rc of 130/143 in
+present mode as INTERRUPTED, exit 130 (`# BL-374-AGG-INTERRUPTED`, `# BL-374-LINTS-INTERRUPTED`); the running child's
+sidecar ends it as launcher-gone within seconds. Minors fixed in the same commit: the aggregator names a kill only when
+the child's captured stderr carries the sidecar's `[WATCHDOG] KILLED` line, since a child can exit 124 on its own
+(`# BL-374-AGG-KILL-EVIDENCE`); `SOIF_RUN_LIMIT` above nine digits, the Guardrails' own bound, is refused with nothing
+run (`# BL-374-LIMIT-DIGITS`; before, the Guardrails rejected it and the sweep read that as FAIL on every lint); the
+ledger is pinned to this repo's `.claude/watchdog.jsonl` and gitignored (`# BL-374-AGG-LEDGER`,
+`# BL-374-LINTS-LEDGER`); the three surviving mutants (WRAP-SOURCE, LINTS-SOURCE, the aggregator outcome literal) now
+die. Verdict approve on `b53fbfbf`, recorded 2026-12-04T17:36Z; the reviewer's tallies at that tip:
+`tests/test-bl374-run-limited-wiring.sh` 64/0 on this host and 51/0/9 in the CI shape (nine live cases skipped by name),
+bl184 14/0, test-run-lints 8/0, bl128 5/0, `run-lints.sh` 17/17 with the present line, lint-bl-markers 1819/2045,
+lint-tests-registered OK, 35 markers. Re-run on this host 2026-12-05, each under `cdf_run_limited`: the suite
+`Results: 64 passed, 0 failed, 0 skipped`; bl184 14/0; test-run-lints 8/0; bl128 5/0; lint-bl-markers OK (1819 marker
+tokens; 2045 prose citations before this close-out, 2069 with it); lint-tests-registered OK;
+`run-lints: 17 lints — 17 passed, 0 failed` behind the `[WATCHDOG] present` line. PR #545: 30 checks green, the `full`
+lane skipping by design. Done-when items met: both runners under `cdf_run_limited` at 4.6.0 or later; a fixture child
+killed as a process tree and reported as exit 124 by name (V1–V4); the absence notice below 4.6.0; the CLAUDE.md bullet;
+a mutation proof per decision line on this host — on CI the four SIGINT lines' proofs (MI1–MI5) skip with the live cases
+(residual 1). Not met here: "the fast-path branch's re-review has run under it" — that is the next step for
+`fix/bl370-gate-fast-path`, item 1 of `## BL-369:`'s plan, which reserves BL-370 for it; no `## BL-370:` entry exists
+yet (residual 7).
+
+**Residuals (2026-12-05).** (1) CI runs the live cases as skips: `CDF_FIXTURE_PIN` in
+`tests/test-helpers/cdf-fixture.sh` is CDF 4.4.1 (`4180f22b`), below the 4.6.0 floor, so V1–V4 (live kills), I1–I4
+(Ctrl-C) and MI1–MI5 (the mutation proofs of the four SIGINT lines, one skip row) SKIP BY NAME on the runner (51 passed,
+0 failed, 9 skipped) and run only on a host with a 4.6.0 clone — on CI the Ctrl-C fix is pinned by nothing. Karl's call:
+(A) move the pin to a 4.6.0 commit in its own change — six other suites read it (bl277, bl318-g4g6, bl320, bl322-s5,
+bl323, upgrade-cdf-refresh: `grep -rl cdf-fixture.sh tests/` returns eight, less the helper itself and bl374, whose only
+hit is a message string) and must be re-run — or (B) leave it; repo doctrine says real-clone cases fail, not skip, on
+CI, which favours A. (2) Generated and adopted projects: `templates/generated/gitignore-base.tmpl` has no
+`.claude/watchdog.jsonl` line and Guardrails 4.6.0 writes no .gitignore of its own, so an adoptee's first kill leaves an
+untracked ledger; small follow-up — the template line plus a `# BL-174-GITIGNORE-BACKFILL` sibling in
+`scripts/upgrade-project.sh`. (3) `scripts/run-lints.sh` discards each lint's stderr, so unlike the aggregator it cannot
+tell a lint's own exit 124 from the watchdog's and names every 124 a kill; lints exit 0, 1 or 2 today (the comment above
+`# BL-374-LINTS-OUTCOME` says so), so a lint that began exiting 124 would be mis-labelled, not hidden. (4) The agent
+shell is a non-interactive zsh: `cdf_run_limited` cannot run there (`set -m` cannot be enabled), so every brief and the
+CLAUDE.md bullet spell it as `/bin/bash -c '…'`; nothing enforces that spelling. (5) Reviewer's nits, unfixed: the
+aggregator has no EXIT trap (pre-existing); neither runner creates the ledger's `.claude/` directory (this repo has one;
+the Guardrails drop the row with a stderr line when it is missing); fd 9 is inherited by children (harmless). (6) Found
+by the watchdog, not caused by it: `tests/test-bl276-stdin-hang.sh`'s cleanup expands `$MUTANTS` unquoted, so on a
+checkout path with a space it leaves `tests/.bl276-mutant-*` copies behind, and its run leaves a straggler the watchdog
+ends as `reason=stragglers`; to file as its own entry. (7) Direction (5): `fix/bl370-gate-fast-path` (`d95bd8fb`, 30
+commits behind main) gets its re-review only under this wiring — its first review is the run that panicked the host. The
+branch is item 1 of `## BL-369:`'s plan, which reserves BL-370 for it; no `## BL-370:` entry exists yet, so that entry —
+BL-369 item 1 until it is written — owns the re-review, not this one.

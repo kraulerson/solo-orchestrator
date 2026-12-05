@@ -38,6 +38,52 @@ here.
 - **No `timeout` / `gtimeout`** on this macOS host. Wrapping a command in them
   yields a spurious `rc=127` (command-not-found), not a real timeout. Do not use
   them.
+- **Every long or probing command in an agent brief goes through the
+  Development Guardrails' watchdog, never bare** (`## BL-374:`). On 2026-11-11
+  an unattended review's harness left a single-threaded `sh` spinning 13 h 20 m
+  until this host kernel-panicked with its `data.kalloc.1024` zone exhausted;
+  the Bash tool's 600 s timeout had ended only the direct child. The watchdog
+  is `scripts/run-limited.sh` in the Guardrails clone (4.6.0 or later), sourced
+  into **bash** — the agent shell is zsh, where `set -m` cannot be enabled and
+  the function fails with `can't change option: -m` — so wrap it:
+  ```
+  /bin/bash -c '. "$HOME/.claude-dev-framework/scripts/run-limited.sh" && cdf_run_limited 600 -- bash tests/<file>.sh </dev/null'
+  ```
+  Exit 124 means the limit ended the whole process tree, 125 that the launcher
+  was gone, otherwise it is the command's own rc; each kill prints one
+  `[WATCHDOG] KILLED reason=…` line on stderr and appends a JSON row to
+  `${CDF_WATCHDOG_LEDGER:-.claude/watchdog.jsonl}` — relative to the directory
+  the command ran FROM, which must already hold a `.claude/` folder or the row
+  is dropped with a second stderr line (from `$HOME` it would land in
+  `~/.claude/`). This repo's two long runners do the same for their children
+  through `scripts/lib/run-limited-wrap.sh` (`# BL-374-WRAP-PRESENT`,
+  `# BL-374-WRAP-NOTICE`) and pin the ledger to this repo's
+  `.claude/watchdog.jsonl`, which is gitignored (`# BL-374-AGG-LEDGER`,
+  `# BL-374-LINTS-LEDGER`): `tests/full-project-test-suite.sh` reports a killed
+  child as `[KILLED] … KILLED (limit Ns)` and counts it apart from FAIL
+  (`# BL-374-AGG-NAMED`) — only when the child's captured stderr carries the
+  sidecar's `[WATCHDOG] KILLED` line, since a child can exit 124 on its own
+  (`# BL-374-AGG-KILL-EVIDENCE`); `scripts/run-lints.sh` prints
+  `KILLED (limit Ns)  <lint>` and counts it apart from "failed"
+  (`# BL-374-LINTS-NAMED`). Ctrl-C stops both runners (exit 130,
+  `# BL-374-AGG-SIGINT-TRAP`, `# BL-374-LINTS-SIGINT-TRAP`) and the running
+  child's sidecar ends it as launcher-gone within a few seconds — the child
+  lives in its own process group, so a terminal SIGINT never reaches it, and
+  without those traps bash read the wrapper's normal exit 130 as a child
+  failure and ran on. `SOIF_RUN_LIMIT` is the per-child limit (default
+  3600 s; the wrapper's header derives it from `## BL-350:`'s measured
+  suites and the ~20 min aggregator children). A clone below 4.6.0 gets ONE
+  `[WATCHDOG] absent:` line per process and the children run unbounded, as
+  before — loud, never fail-closed, because no CI leg has a 4.6.0 clone.
+  Reproductions of a suspected loop happen only with Karl present: foreground,
+  never `run_in_background`, never `<&-`. Sample the zone the panic exhausted
+  before and after any long run:
+  ```
+  zprint | awk '$1=="data.kalloc.1024"{print $7}'
+  ```
+  Alert at 100,000 in use, or a jump of 5,000 within an hour (Karl's line of
+  2026-11-26). Measured since the reboot: 659 on 2026-11-11, 22,887 on
+  2026-11-28, 25,295 on 2026-12-03 — a drift whose cause is unattributed.
 - **The repo path contains a space** (`Claude Projects/…`). Quote every path in
   every command, always.
 - **bash is 3.2** (`/bin/bash`, GNU bash 3.2.57). In product code: no `${var,,}`
@@ -394,9 +440,12 @@ here.
 - **Run one suite:** `bash tests/<file>.sh`. Each suite prints a final tally
   line — most say `Results: N passed, M failed`, a few `== Total: … | Passed: …
   | Failed: … ==`. The reliable pass/fail signal is the process **exit code**.
-- **Run every repo lint locally:** `bash scripts/run-lints.sh` (one PASS/FAIL
-  line per lint, summary, non-zero exit iff any failed). This is the dev-tool
-  wrapper — see LINT GOTCHAS.
+- **Run every repo lint locally:** `bash scripts/run-lints.sh` (a
+  `[WATCHDOG] present:`/`absent:` line on stderr first, then one line per lint —
+  `PASS`, `FAIL`, `KILLED (limit Ns)` when the watchdog ended it, or
+  `INTERRUPTED (exit 130)` — then the summary; rc 0 iff every lint passed, 1
+  for a failure or a kill, 2 for a bad `SOIF_RUN_LIMIT`, 130 on Ctrl-C). This
+  is the dev-tool wrapper — see LINT GOTCHAS and `## BL-374:`.
 - **CI fast lane (unit):** the explicit file list in the **`unit-shard`** job of
   `.github/workflows/tests.yml` (BL-190 renamed the job; it was `unit`). A test
   belongs there iff it does not invoke `init.sh` and is not an aggregator. That
