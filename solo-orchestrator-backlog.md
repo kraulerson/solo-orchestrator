@@ -28556,6 +28556,25 @@ differential cases red), the predicate arm made unconditional (every arm case re
 differential stays green by design; only the spawn proof goes red), the read-once guard removed (stdin read twice,
 every arm allowed, red everywhere), the `$#` guard widened (`--help` red). Nothing in the hook roster changes.
 
+**Shim hardening (2026-12-05, branch `fix/bl370-gate-fast-path`).** The suite's spawn proof (F) puts a `grep` shim
+first in PATH that execs the real `grep`. Resolved with `type -P grep` on the caller's PATH, that target could be a
+wrapper script or a stale shim, and a script that calls `grep` makes the shim exec a script that execs the shim,
+without bound — the leading explanation for the 2026-11-11 runaway, where one Bash call ran the differential harness,
+this suite and the commit check with stdin closed and left a single `sh` spinning 13 h until a kernel panic. Three
+layers, each with a mutation proof: `# BL-370-SHIM-REAL-GREP` resolves `grep` on `PATH=/usr/bin:/bin`, never the
+caller's (`BL370_REAL_GREP=<path>` replaces the resolution so the suite can be pointed at a script and watched
+refusing; the refusal below still applies to it); `# BL-370-SHIM-REFUSE-SCRIPT` refuses at setup — before any
+scaffold, mirror or shim exists — when the target is not a regular executable binary (first two bytes `#!`, a
+directory, a non-executable, a missing path), naming the path and the reason; `# BL-370-SHIM-REENTRY` is the
+loop-breaker inside the generated shim: entered with `BL370_SHIM_ACTIVE` already set it writes one stderr line and
+exits 97 instead of exec'ing, and exports it otherwise. Section H of `tests/test-bl370-gate-fast-path.sh` pins all
+three: H1 the resolver in a fresh shell whose PATH starts with a `#!/bin/sh` `grep` (an in-process H1 let the mutant
+live — bash's command hash answered for it), H2 the predicate, H3 the suite itself refusing end to end (rc 1, the
+path named, section F never reached), H4 the guard, H5 the control, H6 a shim → wrapper → shim chain depth-capped at
+5 so a guard that is missing or unexported ends in milliseconds with 86, not hours. 82 cases, 12 s on this Mac; five
+mutants (resolver on the caller's PATH, refusal removed, `#!` test dropped, guard line deleted, guard set without
+`export`) each turn their case red and restore green.
+
 **Step 2 — deferred.** Scope the hook with Claude Code's `if` filter so the process is not started at all: one
 handler per command shape — `Bash(git commit *)`, `Bash(git push *)`, `Bash(gh pr *)`, `Bash(gh repo *)`,
 `Bash(git merge *)`, `Bash(git revert *)`, `Bash(git cherry-pick *)`, the `SOIF_*` assignments and

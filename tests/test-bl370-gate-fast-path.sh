@@ -83,7 +83,24 @@ set -o pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 GATE="$REPO_ROOT/scripts/pre-commit-gate.sh"
-REAL_GREP="$(type -P grep)"
+# `## BL-370:` shim hardening (2026-12-05). Section F puts a `grep` shim first in
+# PATH that execs $REAL_GREP. Resolved on the CALLER's PATH that could be a
+# wrapper script or a stale shim, and a script that calls grep makes the shim
+# exec a script that execs the shim, without bound — the 2026-11-11 runaway: one
+# `sh` spun 13 h until a kernel panic. Three layers: a clean-PATH resolver (here),
+# a refusal of any target that is not a binary (setup, below) and a re-entry guard
+# inside the shim (write_shim, section F). Section H proves each one.
+# BL370_REAL_GREP=<path> replaces the resolution — the refusal still applies; it
+# exists so H3 can point the suite at a script and watch setup refuse.
+bl370_resolve_grep() {   # BL-370-SHIM-REAL-GREP: never the caller's PATH
+  if [ -n "${BL370_REAL_GREP:-}" ]; then printf '%s\n' "$BL370_REAL_GREP"; return 0; fi
+  PATH=/usr/bin:/bin command -v grep
+}
+# a regular, executable file whose first two bytes are not `#!`
+bl370_grep_is_binary() {
+  [ -f "$1" ] && [ -x "$1" ] && [ "$(head -c 2 "$1" 2>/dev/null)" != "#!" ]
+}
+REAL_GREP="$(bl370_resolve_grep)"
 
 PASSED=0
 FAILED=0
@@ -104,6 +121,12 @@ tally() {
 
 if [ ! -f "$GATE" ] || ! command -v jq >/dev/null 2>&1 || [ -z "$REAL_GREP" ]; then
   fail_ "setup" "scripts/pre-commit-gate.sh, jq or grep missing"
+  tally
+fi
+# BL-370-SHIM-REFUSE-SCRIPT: F's shim execs $REAL_GREP; a script there would make
+# it exec itself without bound. Refuse before any scaffold, gate or shim exists.
+if ! bl370_grep_is_binary "$REAL_GREP"; then
+  fail_ "setup" "grep resolved to '$REAL_GREP', which is not a regular executable binary (a #!-script: a wrapper or a stale shim) — the F-case grep shim would exec it, and a script that calls grep makes the shim exec itself without bound (the 2026-11-11 runaway); refusing to run"
   tally
 fi
 
@@ -692,13 +715,24 @@ fi
 
 # ── F: the fast path fires (spawn proof) ───────────────────────────────────────
 echo "— F: the fast path fires —"
-mkdir -p "$TOPTMP/shim"
-cat > "$TOPTMP/shim/grep" <<EOF
+# write_shim TARGET FILE — the recording grep shim: one line per spawn to
+# $BL370_SPAWNLOG, then exec TARGET. The guard is the last layer: were the
+# resolver and the refusal ever bypassed and TARGET called grep, the second
+# entry stops here with 97 instead of exec'ing this file again.
+write_shim() {
+  cat > "$2" <<EOF
 #!/bin/sh
+# BL-370-SHIM-REENTRY: a second entry means the exec target called grep, and the
+# next exec would be this file again. Stop; never recurse.
+if [ -n "\${BL370_SHIM_ACTIVE:-}" ]; then echo "bl370 grep shim: re-entered — the exec target called grep; refusing to recurse" >&2; exit 97; fi
+export BL370_SHIM_ACTIVE=1
 echo grep >> "\$BL370_SPAWNLOG"
-exec "$REAL_GREP" "\$@"
+exec "$1" "\$@"
 EOF
-chmod +x "$TOPTMP/shim/grep"
+  chmod +x "$2"
+}
+mkdir -p "$TOPTMP/shim"
+write_shim "$REAL_GREP" "$TOPTMP/shim/grep"
 spawns() {   # gate cmd -> number of grep spawns
   local log="$TOPTMP/spawn.$$.log" sc="$TOPTMP/run/F-$$"
   : > "$log"
@@ -723,6 +757,92 @@ if [ "$n_new_commit" -gt 0 ] 2>/dev/null; then
   pass "F3: the new gate spawns grep for 'git commit -m x' ($n_new_commit) — a token falls through"
 else
   fail_ "F3 fall-through" "the new gate spawned no grep for 'git commit -m x' ($n_new_commit)"
+fi
+
+# ── H: shim hardening — the 2026-11-11 runaway ───────────────────────────────
+# F's shim execs $REAL_GREP. Resolved on the caller's PATH that can be a wrapper
+# script or a stale shim, and a script that calls grep makes the shim exec a
+# script that execs the shim, without bound: one `sh` spun 13 h until a kernel
+# panic. Three layers, each proved here: the resolver ignores the caller's PATH
+# (H1), setup refuses a target that is not a binary (H2 the predicate, H3 end
+# to end), and the shim refuses its own re-entry (H4, H5 the control, H6 a
+# real two-level chain, depth-capped so a broken guard ends in milliseconds).
+echo "— H: shim hardening —"
+mkdir -p "$TOPTMP/poison"
+printf '%s\n' '#!/bin/sh' 'echo poison-grep-ran >&2' 'exit 0' > "$TOPTMP/poison/grep"
+chmod +x "$TOPTMP/poison/grep"
+# H1 runs the resolver in a FRESH shell started under the poisoned PATH — the
+# threat's own shape — because in this process bash's command hash would answer
+# for a lookup whatever PATH says (measured: an in-process H1 let the mutant live).
+h1c="$(PATH="$TOPTMP/poison:$PATH" bash -c 'command -v grep' 2>/dev/null)"
+h1="$(PATH="$TOPTMP/poison:$PATH" bash -c "$(declare -f bl370_resolve_grep); bl370_resolve_grep" 2>/dev/null)"
+if [ "$h1c" != "$TOPTMP/poison/grep" ]; then
+  fail_ "H1 control" "a fresh shell under the poisoned PATH resolved grep to '$h1c', not the poison — the case cannot discriminate"
+elif [ -n "$h1" ] && [ "$h1" = "$REAL_GREP" ] && [ "$h1" != "$TOPTMP/poison/grep" ]; then
+  pass "H1: in a fresh shell whose PATH starts with a #!/bin/sh grep (control: $h1c) the resolver still returns $h1"
+else
+  fail_ "H1 resolver" "in a fresh shell under the poisoned PATH the resolver returned '$h1' (REAL_GREP=$REAL_GREP)"
+fi
+: > "$TOPTMP/poison/plain"; chmod 644 "$TOPTMP/poison/plain"
+h2=""
+bl370_grep_is_binary "$TOPTMP/poison/grep" 2>/dev/null && h2="$h2 script-accepted"
+bl370_grep_is_binary "$TOPTMP/poison" 2>/dev/null && h2="$h2 directory-accepted"
+bl370_grep_is_binary "$TOPTMP/poison/plain" 2>/dev/null && h2="$h2 non-executable-accepted"
+bl370_grep_is_binary "$TOPTMP/poison/missing" 2>/dev/null && h2="$h2 missing-accepted"
+bl370_grep_is_binary "$REAL_GREP" 2>/dev/null || h2="$h2 real-binary-refused"
+if [ -z "$h2" ]; then
+  pass "H2: the predicate refuses a #!/bin/sh script, a directory, a non-executable and a missing path; accepts $REAL_GREP"
+else
+  fail_ "H2 predicate" "wrong verdicts:$h2"
+fi
+if [ -n "${BL370_SELFCASE:-}" ]; then
+  skip_ "H3" "inner run of the suite (BL370_SELFCASE set) — not nesting again"
+else
+  h3rc=0
+  BL370_SELFCASE=1 BL370_REAL_GREP="$TOPTMP/poison/grep" bash "$SCRIPT_DIR/${0##*/}" > "$TOPTMP/h3.out" 2>&1 </dev/null || h3rc=$?
+  if [ "$h3rc" -ne 0 ] && grep -q -F -- '[FAIL] setup' "$TOPTMP/h3.out" && grep -q -F -- "$TOPTMP/poison/grep" "$TOPTMP/h3.out" \
+     && grep -q -F -- 'refusing to run' "$TOPTMP/h3.out" && ! grep -q -F -- 'poison-grep-ran' "$TOPTMP/h3.out" \
+     && ! grep -q -F -- '— F: the fast path fires —' "$TOPTMP/h3.out"; then
+    pass "H3: pointed at a #!/bin/sh grep (BL370_REAL_GREP) the suite refuses at setup (rc $h3rc), names the path, never reaches F"
+  else
+    fail_ "H3 refusal" "rc=$h3rc; expected '[FAIL] setup' naming $TOPTMP/poison/grep and 'refusing to run', no F section; got: $(head -n 3 "$TOPTMP/h3.out" | tr '\n' ' ' | cut -c1-200)"
+  fi
+fi
+printf 'x\n' > "$TOPTMP/h4.in"
+h4log="$TOPTMP/h4.log"; : > "$h4log"
+h4rc=0; BL370_SHIM_ACTIVE=1 BL370_SPAWNLOG="$h4log" "$TOPTMP/shim/grep" -c '^' "$TOPTMP/h4.in" > "$TOPTMP/h4.out" 2> "$TOPTMP/h4.err" || h4rc=$?
+if [ "$h4rc" -eq 97 ] && [ ! -s "$h4log" ] && [ ! -s "$TOPTMP/h4.out" ] \
+   && [ "$(wc -l < "$TOPTMP/h4.err" | tr -d ' ')" = "1" ] && grep -q -F -- 'refusing to recurse' "$TOPTMP/h4.err"; then
+  pass "H4: re-entered (BL370_SHIM_ACTIVE set) the shim exits 97 with one stderr line, no exec, no spawn-log line"
+else
+  fail_ "H4 re-entry" "rc=$h4rc (want 97); spawn-log bytes=$(wc -c < "$h4log" | tr -d ' ') stdout bytes=$(wc -c < "$TOPTMP/h4.out" | tr -d ' ') stderr: $(head -c 160 "$TOPTMP/h4.err" | tr '\n' ' ')"
+fi
+h5rc=0; BL370_SPAWNLOG="$h4log" "$TOPTMP/shim/grep" -c '^' "$TOPTMP/h4.in" > "$TOPTMP/h5.out" 2>&1 || h5rc=$?
+if [ "$h5rc" -eq 0 ] && [ "$(cat "$TOPTMP/h5.out")" = "1" ] && [ "$(wc -l < "$h4log" | tr -d ' ')" = "1" ]; then
+  pass "H5: control — entered clean, the shim logs one spawn and execs $REAL_GREP (rc 0, count 1)"
+else
+  fail_ "H5 control" "rc=$h5rc stdout='$(head -c 80 "$TOPTMP/h5.out" | tr '\n' ' ')' spawn-log lines=$(wc -l < "$h4log" | tr -d ' ')"
+fi
+# H6: a real chain — a shim whose exec target is a wrapper that calls the shim
+# again (what a wrapper-grep on PATH does). The second entry must see the
+# exported guard and stop at 97. The wrapper caps the depth at 5 (exit 86) so a
+# guard that is missing, or set without `export`, ends in milliseconds, not hours.
+printf '%s\n' '#!/bin/sh' 'd=${BL370_H6_DEPTH:-0}' \
+  'if [ "$d" -ge 5 ]; then echo "h6: depth cap reached — the shim recursed" >&2; exit 86; fi' \
+  'BL370_H6_DEPTH=$((d + 1)); export BL370_H6_DEPTH' \
+  "exec \"$TOPTMP/h6shim\" \"\$@\"" > "$TOPTMP/poison/recurse"
+chmod +x "$TOPTMP/poison/recurse"
+h6log="$TOPTMP/h6.log"; : > "$h6log"
+h6rc=0
+if write_shim "$TOPTMP/poison/recurse" "$TOPTMP/h6shim" 2>/dev/null; then
+  BL370_SPAWNLOG="$h6log" "$TOPTMP/h6shim" -c '^' "$TOPTMP/h4.in" > "$TOPTMP/h6.out" 2> "$TOPTMP/h6.err" || h6rc=$?
+else
+  h6rc=127; : > "$TOPTMP/h6.out"; echo "write_shim is not defined" > "$TOPTMP/h6.err"
+fi
+if [ "$h6rc" -eq 97 ] && [ "$(wc -l < "$h6log" | tr -d ' ')" = "1" ] && grep -q -F -- 'refusing to recurse' "$TOPTMP/h6.err" && ! grep -q -F -- 'depth cap' "$TOPTMP/h6.err"; then
+  pass "H6: shim -> wrapper -> shim stops at the second entry (rc 97, one spawn logged, no depth cap)"
+else
+  fail_ "H6 chain" "rc=$h6rc (want 97; 86 = depth cap, the shim recursed); spawn-log lines=$(wc -l < "$h6log" | tr -d ' '); stderr: $(head -c 200 "$TOPTMP/h6.err" | tr '\n' ' ')"
 fi
 
 # ── S: the sync pin on the real gate, then on mutated copies ───────────────────
