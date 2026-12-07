@@ -28507,6 +28507,123 @@ and off by default. `initialUserMessage` works only under `-p`, so `session-inta
 - *Exec-form handlers.* Shell form with a double-quoted placeholder is what the hooks docs prescribe for shell form; this
   repo's own path carries a space and exercises it daily. Any roster-shape change meets `## BL-353:` first.
 
+## BL-370: `pre-commit-gate.sh` runs its whole classifier chain on every Bash tool call, 33 ms each, when four substrings decide whether any arm can fire
+
+**Logged:** 2026-11-10
+**Category:** Performance (hook cost)
+**Severity:** Low — every Bash tool call in every generated project pays it; no call is decided wrongly
+**Status:** Closed — step 1 shipped 2026-12-07 (PR #546, commits `3bf119c5`, `f094547e`, `c077535d`, `1c396b96`,
+`c477ddb4`; main `3ecf2cda` merged in as `dfd34e83`); step 2 is `## BL-391:` (Open — DEFERRED, blocked on the
+minimum-version ruling)
+
+**What.** `scripts/pre-commit-gate.sh` is registered as a PreToolUse hook on `"matcher": "Bash"` with no filter
+(`scripts/lib/claude-settings.sh`), so it runs on every Bash tool call. The 1848-line script resolves `SCRIPT_DIR`,
+sources four libraries, parses to its end, reads stdin, extracts the command with `jq`, and then runs every classifier
+in turn — `_is_git_commit` eight times, `_is_gh_pr_create` three times, `_is_git_push_force` once, plus the two
+`SOIF_*` greps (four variable names between them), the `process-checklist.sh --reset` grep and the
+`gh repo create --push` grep, each an `echo | grep`
+spawn — before reaching the `IS_COMMIT`/`IS_PR` exit for a command that was never going to concern it. Claude Code's
+hook `if` filter was considered and deferred: it holds one permission rule per handler, so scoping the hook means one
+handler per command shape plus a minimum Claude Code version and the `## BL-353:` hook-roster propagation path. That is
+step 2 below, not this entry's fix.
+
+**Measured** (this Mac, bash 3.2.57, a `python3` harness around `subprocess.run`, 20 runs after 3 warm-ups, medians;
+payload `{"tool_name":"Bash","tool_input":{"command":"ls -la"}}`, cwd a phase-2 scaffold): the 72357274 hook took
+**33.0 ms** for `ls -la` (min 32.1, max 40.6), **33.2 ms** for a 141-character `npm test … | tail -n 40` line, and
+**210.7 ms** for `git commit -m x` in a UAT-in-progress scaffold with `SKIP_LINT=1`. Where it goes: a bare `bash -c :`
+is 1.6 ms (the harness's own `/usr/bin/true` is 1.2); `bash` + `cat` of stdin 3.0; `jq -r` alone 1.9; `bash` + `cat`
++ `jq` together 5.1 — the floor any reader of this payload pays; the `SCRIPT_DIR` line (`cd "$(dirname …)" && pwd`)
++1.6; sourcing `lib/accumulation.sh`, `tdd-classify.sh`, `adoption-stamp.sh` and `guardrails.sh` +1.7; `bash -n` of
+the 1848 lines +2.0; one `echo | grep -qE` pipeline ~1.5, and the fifteen an `ls -la` goes through 22.8–27.8 ms
+(median 23.7). A counting shim first in PATH confirms 18 external spawns per `ls -la` call: 15 `grep`, 1 `jq`,
+1 `dirname`, 1 `cat`.
+
+**Fix (step 1, branch `fix/bl370-gate-fast-path`).** `# BL-370-FASTPATH`: before `SCRIPT_DIR` and before any
+`source`, when the hook is called with no arguments (the PreToolUse registration passes none; `--help` and
+`--terminal-mode` read no stdin and are left alone), read stdin and extract the command exactly as the body does
+(`_soif_read_tool_input`, `# BL-370-READ-INPUT`, now the one reader for both sites), and `exit 0` when the command
+text holds none of `git`, `gh`, `process-checklist`, `SOIF_` (`# BL-370-FASTPATH-PREDICATE`, a `case` glob: no fork,
+no locale, `*` spans newlines). The four tokens are what every arm's trigger text contains; the predicate is
+substring-only and over-inclusive on purpose — `_is_git_commit` matches `echo digit commit`, so a word boundary would
+allow what the hook denies. Everything else falls through to the unchanged body, which skips its own `cat` when the
+fast path already read stdin (`# BL-370-FASTPATH-READ-ONCE`). After: `ls -la` **5.1 ms** (min 4.9, max 5.6), the
+`npm test` line **5.0 ms**, `git commit -m x` **211.7 ms** (min 209.0, max 237.3 — unchanged within noise).
+`tests/test-bl370-gate-fast-path.sh` (unit lane): a differential over 58 commands and payload shapes against the hook
+with its fast-path fence stripped — and, once at this commit, against `git show 72357274:scripts/pre-commit-gate.sh`
+through `BL370_REFERENCE_GATE` — identical stdout, stderr, exit code and scaffold tree, every denying arm still
+denying; a grep-shim proof that the fast path fires for `ls -la` and not for `git commit`; and the SYNC pin, which
+derives every `$COMMAND`/`$INPUT` site from the hook's source (42 on this tree, 3 classifiers resolved from their
+bodies) and goes red when a site reachable for an arbitrary command carries no predicate token — proved on eight
+mutated copies, a top-level `docker push` arm among them. Mutants of the real hook: each token dropped (its arm's
+differential cases red), the predicate arm made unconditional (every arm case red), the allow arm neutered (the
+differential stays green by design; only the spawn proof goes red), the read-once guard removed (stdin read twice,
+every arm allowed, red everywhere), the `$#` guard widened (`--help` red). Nothing in the hook roster changes.
+
+**Shim hardening (2026-12-05, branch `fix/bl370-gate-fast-path`).** The suite's spawn proof (F) puts a `grep` shim first
+in PATH that execs the real `grep`. Resolved with `type -P grep` on the caller's PATH, that target could be a wrapper
+script or a stale shim, and a script that calls `grep` makes the shim exec a script that execs the shim, without bound —
+the leading explanation for the 2026-11-11 runaway, where one Bash call ran the differential harness, this suite and the
+commit check with stdin closed and left a single `sh` spinning 13 h until a kernel panic. Four layers, each with a
+mutation proof: `# BL-370-SHIM-REAL-GREP` resolves `grep` after `hash -r` on `PATH=/usr/bin:/bin` — never the caller's
+PATH, and never this process's command hash, which answers `command -v` with whatever `grep` ran last, inside `$(…)` too
+(the re-review's probe, measured on bash 3.2; `BL370_REAL_GREP=<path>` replaces the resolution so the suite can be
+pointed at a script and watched refusing; the refusal below still applies to it); `# BL-370-SHIM-REFUSE-SCRIPT` refuses
+at setup — before any scaffold, mirror or shim exists — when the target is not a regular executable binary (first two
+bytes `#!`, a directory, a non-executable, a missing path), naming the path and the reason; `# BL-370-SHIM-ENV-CLEAN`
+refuses at setup when `BL370_SHIM_ACTIVE` is already in the caller's environment (every shim entry would exit 97 and
+H5/H6 would report a re-entry that never happened); `# BL-370-SHIM-REENTRY` is the loop-breaker inside the generated
+shim: entered with `BL370_SHIM_ACTIVE` already set it writes one stderr line and exits 97 instead of exec'ing, and
+exports it otherwise, with `# BL-370-SHIM-DEPTH` a `BL370_SHIM_DEPTH` counter beside it (exit 86 at 5). Section H of
+`tests/test-bl370-gate-fast-path.sh` pins them: H1 the resolver in a fresh shell whose PATH starts with a `#!/bin/sh`
+`grep`, H1b the resolver with that `grep` hashed in the suite's own process, H2 the predicate, H3 the suite itself
+refusing end to end (rc 1, the path named, section F never reached), H4 the guard, H5 the control, H6 a shim → wrapper →
+shim chain depth-capped at 5 so a guard that is missing or unexported ends in milliseconds with 86, not hours, H7 the
+shim's own cap at depth 6, H8 and H8b the suite refusing a leaked flag or depth counter. The sync pin gained
+`# BL-370-PIN-MODIFIED-COPY`: a classifier fed a modified copy of the command (`${COMMAND//docker/git}`, the re-review's
+m11) was credited as covered; a `${NAME` followed by anything but `}` or a `:-`/`:=`/`:?` default is now an unknown site
+(S-m11). 87 cases, 12 s on this Mac; ten mutants (resolver on the caller's PATH, `hash -r` dropped, refusal removed,
+`#!` test dropped, guard line deleted, guard set without `export`, depth cap removed, leaked-flag check removed,
+leaked-depth check narrowed to the flag, modified-copy rule reverted) each turn their case red and restore green.
+
+**Residuals (2026-12-05, re-review).** (a) The pin does not follow a classifier that stores `$1` in a global and reads
+it later through a `case` (the re-review's m10): the call site is credited, the deferred read is not seen. Same class,
+named by the follow-up review (n3–n5): a classifier fed the command plus a suffix (`"$COMMAND$sfx"`,
+`"${COMMAND:-}$sfx"`) is credited because the classifier branch never reads what follows the reference, and an arm on
+the command's length (`${#COMMAND}`) is invisible because `var_ref` knows only the plain forms. (b) `gh` as a bare
+substring also matches `high`, `right`, `thought`, so those commands gain nothing from the fast path — the safe
+direction, deliberate; a word boundary would allow what the hook denies, so this is not to be "fixed". (c) Pre-existing
+on both the fenced and the unfenced hook: token-less commit spellings (`g=git; $g commit`,
+`eval "$(printf 'g\151t …')"`, python `subprocess.run(["git","commit"])`, `git -C . commit`, `git -c k=v commit`,
+`GIT COMMIT`) are allowed; malformed JSON makes `jq` exit 5, which Claude Code treats as non-blocking, so the call is
+allowed; and the hook's `cat` of an open stdin is unbounded. (d) `BL370_SHIM_DEPTH` travels in the environment like the
+flag it sits beside, so a target that scrubs its environment before reaching `grep` defeats both; for the exec-loop
+shape (one PID) a marker keyed by `$$` would survive a scrub — not built.
+
+**Closed (2026-12-07).** Step 1 shipped on PR #546. Review history: the first review (2026-11-11) never finished — its
+one Bash call ran the harness and the hook with stdin closed and left an `sh` spinning until the host kernel-panicked
+(`## BL-374:`, PR #545, is the safeguard). The re-review (2026-12-05, pr-adversary, fable, max) ran every command under
+`cdf_run_limited` with stdin redirected and found the fast path behaviourally identical to the fence-stripped hook on
+the suite's 58 cases and 29 extra inputs (20 disguised or token-less commands, 9 payload shapes), every one identical on
+both hooks — the allowed commit spellings are pre-existing `_is_git_commit` holes, residual (c) — and reproduced the
+timing (33.5 → 5.3 ms for `ls -la`). Its three findings on the test suite (the resolver versus bash's command hash, the
+pin's modified-copy false green, the leaked-flag message) and one follow-up (the guard missing `BL370_SHIM_DEPTH`) are
+closed in `1c396b96` and `c477ddb4`, each proven red then green; final verdict approve on `c477ddb4`. Tallies at the
+tip, each under the watchdog: `tests/test-bl370-gate-fast-path.sh` `Results: 87 passed, 0 failed, 0 skipped`;
+`tests/test-bl276-stdin-hang.sh` `Passed: 10   Failed: 0`; lint-tests-registered OK; lint-backlog-references OK. What
+stays open: residuals (a)–(d) above, and step 2, filed at this close as `## BL-391:` (Open — DEFERRED, blocked on the
+minimum-version ruling) so it stays in the what's-open grep; `## BL-369:` item 1 is met by this close.
+
+**Step 2 — deferred (filed as `## BL-391:`).** Scope the hook with Claude Code's `if` filter so the process is not started at all: one
+handler per command shape — `Bash(git commit *)`, `Bash(git push *)`, `Bash(gh pr *)`, `Bash(gh repo *)`,
+`Bash(git merge *)`, `Bash(git revert *)`, `Bash(git cherry-pick *)`, the `SOIF_*` assignments and
+`process-checklist.sh` — each with `onFailure: "block"`. Blocked on (a) a ruling on a minimum Claude Code version of
+2.1.295 for generated projects, (b) measuring how an older build treats unknown handler fields (undocumented), and
+(c) `## BL-353:` hook-roster propagation to adopted and upgraded projects. Two things to carry into that design: a
+command matching two handlers (`git merge --no-commit x && git commit`) would run the hook twice, so the BL-171 ledger
+write needs a dedup check; and `if` inherits the permission-rule limits, so `git -C dir commit` and `git -c k=v commit`
+do not match `Bash(git commit *)` — the same hole `_is_git_commit` (BL-020) has today, and one the fast path's bare
+`git` substring does not share.
+
 ## BL-371: the hook roster can be edited by the agent that runs under it — deny rules and a `ConfigChange` hook
 
 **Logged:** 2026-11-10 (`## BL-369:`, accepted item 2)
@@ -29534,3 +29651,26 @@ ends as `reason=stragglers`; to file as its own entry. (7) Direction (5): `fix/b
 commits behind main) gets its re-review only under this wiring — its first review is the run that panicked the host. The
 branch is item 1 of `## BL-369:`'s plan, which reserves BL-370 for it; no `## BL-370:` entry exists yet, so that entry —
 BL-369 item 1 until it is written — owns the re-review, not this one.
+
+## BL-391: Scope `pre-commit-gate.sh` with Claude Code's hook `if` filter so the process is not started for a command it cannot concern (`## BL-370:` step 2)
+
+**Logged:** 2026-12-07 (split out of `## BL-370:` at its close; that entry's "Step 2 — deferred" paragraph holds the
+design notes verbatim)
+**Category:** Performance (hook cost) — follow-up
+**Severity:** Low — `## BL-370:`'s fast path already cut a token-less Bash call from 33 ms to 5 ms; this removes the
+remaining process start
+**Status:** Open — DEFERRED (decided 2026-11-10 with `## BL-370:`; blocked on (a) a ruling on a minimum Claude Code
+version of 2.1.295 for generated projects, (b) measuring how an older build treats unknown handler fields, which is
+undocumented, and (c) `## BL-353:` hook-roster propagation to adopted and upgraded projects)
+
+**What.** One PreToolUse handler per command shape — `Bash(git commit *)`, `Bash(git push *)`, `Bash(gh pr *)`,
+`Bash(gh repo *)`, `Bash(git merge *)`, `Bash(git revert *)`, `Bash(git cherry-pick *)`, the `SOIF_*` assignments and
+`process-checklist.sh` — each with `onFailure: "block"`, generated by `scripts/lib/claude-settings.sh` and propagated
+along the `## BL-353:` path. Carry into the design: a command matching two handlers
+(`git merge --no-commit x && git commit`) runs the hook twice, so the BL-171 ledger write needs a dedup check; and `if`
+inherits the permission-rule limits, so `git -C dir commit` and `git -c k=v commit` do not match `Bash(git commit *)` —
+the same hole `_is_git_commit` (BL-020) has today, and one `## BL-370:`'s bare `git` substring does not share.
+
+**Done when.** The minimum-version ruling exists; the handlers are generated, registered and propagated; the
+differential in `tests/test-bl370-gate-fast-path.sh` still shows identical decisions on every case; and a measured
+token-less call (`ls -la`) no longer starts the hook process at all.

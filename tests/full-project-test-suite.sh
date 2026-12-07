@@ -1046,6 +1046,9 @@ run_child_suite "tests/test-bl337-adopt-currency-stamp.sh" \
 run_child_suite "tests/test-bl361-adopt-framework-pin.sh" \
   "BL-361/BL-363: adoption pins soloFrameworkCommit as init.sh does, never re-pins; a files{} sha is the same whatever path hashed it, and rows stamped with the escape still read as current" \
   "BL-361 adopt framework pin tests FAILED (run tests/test-bl361-adopt-framework-pin.sh for details)"
+run_child_suite "tests/test-bl370-gate-fast-path.sh" \
+  "BL-370: the commit gate's fast path allows a token-less Bash call before any classifier, behaves identically to the gate without it over the corpus, and every command-inspecting site carries a predicate token" \
+  "BL-370 gate fast path tests FAILED (run tests/test-bl370-gate-fast-path.sh for details)"
 # BL-377 (fix bullet 4, option A): a test-debt baseline censused with an older
 # test-file classifier keeps test files as untested; the upgrade says so, with
 # the re-baseline command, when the classifier it installs differs — never runs it.
