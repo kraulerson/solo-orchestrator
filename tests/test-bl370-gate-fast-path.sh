@@ -57,15 +57,21 @@
 #       `[[ "$COMMAND" == *docker* ]]` fails the pin until it is taught the
 #       shape, which is the direction a sync pin must fail in. Vacuity floor:
 #       fewer than 20 sites or 3 classifiers found is a broken derivation, not
-#       a pass. S-m1…S-m8 prove the pin on mutated COPIES of the gate: a top-
-#       level `docker push` arm, a `git push|docker push` alternation, an
-#       unguarded function, a token deleted from the predicate, a negated
-#       grep, an unknown shape, the exit guard removed, a classifier whose
-#       regex lost its token — each must be named UNCOVERED.
+#       a pass. S-m1…S-m8 and S-m11 prove the pin on mutated COPIES of the
+#       gate: a top-level `docker push` arm, a `git push|docker push`
+#       alternation, an unguarded function, a token deleted from the
+#       predicate, a negated grep, an unknown shape, the exit guard removed, a
+#       classifier whose regex lost its token, a classifier fed a MODIFIED
+#       copy of the command (`${COMMAND//docker/git}`, the re-review's m11 —
+#       a different string, so the site is unknown) — each must be named
+#       UNCOVERED.
 #       WHAT S DOES NOT CLAIM: a regex whose token is spelled with regex
 #       syntax (`g[i]t`, `gi+t`) reads as uncovered (a false red, fixed by
-#       spelling the token out), and a token hidden inside a mandatory group
-#       is credited only when every alternative of that group carries one.
+#       spelling the token out); a token hidden inside a mandatory group
+#       is credited only when every alternative of that group carries one;
+#       and a classifier that stores `$1` in a global and reads it later
+#       through a `case` (the re-review's m10) is credited at its call site —
+#       the pin does not follow the deferred read.
 #
 # Mutants of the REAL gate (run by hand, recorded on `## BL-370:`): a token
 # dropped from the predicate (the arm's D cases red, S red); the predicate arm
@@ -93,6 +99,10 @@ GATE="$REPO_ROOT/scripts/pre-commit-gate.sh"
 # BL370_REAL_GREP=<path> replaces the resolution — the refusal still applies; it
 # exists so H3 can point the suite at a script and watch setup refuse.
 bl370_resolve_grep() {   # BL-370-SHIM-REAL-GREP: never the caller's PATH
+  # `hash -r` first: a grep already hashed in this process — a poison one, run once
+  # with its dir first in PATH — answers `command -v` whatever PATH says, inside
+  # $(…) too (measured, bash 3.2; H1b). The lookup below must start from nothing.
+  hash -r
   if [ -n "${BL370_REAL_GREP:-}" ]; then printf '%s\n' "$BL370_REAL_GREP"; return 0; fi
   PATH=/usr/bin:/bin command -v grep
 }
@@ -123,6 +133,10 @@ if [ ! -f "$GATE" ] || ! command -v jq >/dev/null 2>&1 || [ -z "$REAL_GREP" ]; t
   fail_ "setup" "scripts/pre-commit-gate.sh, jq or grep missing"
   tally
 fi
+# BL-370-SHIM-ENV-CLEAN: a BL370_SHIM_ACTIVE leaked from the caller's environment
+# would make every shim entry exit 97 and H5/H6 tell the wrong story (a re-entry
+# that never happened). Refuse at setup instead.
+[ -z "${BL370_SHIM_ACTIVE:-}" ] || { fail_ "setup" "BL370_SHIM_ACTIVE is set in the caller's environment; unset it (the F-case grep shim would read it as its own re-entry and exit 97 on every call)"; tally; }
 # BL-370-SHIM-REFUSE-SCRIPT: F's shim execs $REAL_GREP; a script there would make
 # it exec itself without bound. Refuse before any scaffold, gate or shim exists.
 if ! bl370_grep_is_binary "$REAL_GREP"; then
@@ -288,12 +302,24 @@ function grep_pattern(rest,   n, i, w, c) {
 # starting at p (the "$") and ending at endpos. Sets C_KIND
 # (classifier|grep|extract|empty|case|unknown), C_TB (token-bearing, after
 # negation), C_DESC.
-function classify(line, p, endpos,   pre, post, m, name, pre2, neg, target, pat, rest, tbv) {
+function classify(line, p, endpos,   pre, post, m, name, pre2, neg, target, pat, rest, tbv, nm, after) {
   pre = substr(line, 1, p - 1); post = substr(line, endpos + 1)
   if (substr(pre, length(pre), 1) == "\"") pre = substr(pre, 1, length(pre) - 1)
   if (substr(post, 1, 1) == "\"") post = substr(post, 2)
   pre2 = trim(pre)
   C_TB = 0; C_DESC = ""
+  # BL-370-PIN-MODIFIED-COPY: ${COMMAND//docker/git}, ${COMMAND#*;}, ${COMMAND:0:40},
+  # ${COMMAND^^} … are a DIFFERENT string; whatever inspects them says nothing about
+  # the command itself, so the site is unknown. Only the plain ${NAME} and the
+  # defaults ${NAME:-…} ${NAME:=…} ${NAME:?…} (the text itself when it is set) pass.
+  if (substr(line, p, 2) == "${") {
+    nm = substr(line, p + 2); sub(/[^A-Za-z0-9_].*$/, "", nm)
+    after = substr(line, p + 2 + length(nm), 2)
+    if (substr(after, 1, 1) != "}" && after !~ /^:[-=?]/) {
+      C_KIND = "unknown"; C_DESC = "a modified copy of the command text (" substr(line, p, endpos - p + 1) "), not the text itself"
+      return
+    }
+  }
   if (pre2 ~ /\[\[?[[:space:]]+-[zn]$/) { C_KIND = "empty"; return }
   if (pre2 ~ /case$/) { C_KIND = "case"; C_DESC = "case on the command text"; return }
   if (match(pre2, /_is_[A-Za-z0-9_]+$/)) {
@@ -725,7 +751,12 @@ write_shim() {
 # BL-370-SHIM-REENTRY: a second entry means the exec target called grep, and the
 # next exec would be this file again. Stop; never recurse.
 if [ -n "\${BL370_SHIM_ACTIVE:-}" ]; then echo "bl370 grep shim: re-entered — the exec target called grep; refusing to recurse" >&2; exit 97; fi
+# BL-370-SHIM-DEPTH: a counter beside the flag — grep reached again with the flag
+# gone but the environment kept ends here at 5, not in hours.
+d=\${BL370_SHIM_DEPTH:-0}
+if [ "\$d" -ge 5 ]; then echo "bl370 grep shim: depth \$d — grep reached again through the exec target; refusing to recurse" >&2; exit 86; fi
 export BL370_SHIM_ACTIVE=1
+BL370_SHIM_DEPTH=\$((d + 1)); export BL370_SHIM_DEPTH
 echo grep >> "\$BL370_SPAWNLOG"
 exec "$1" "\$@"
 EOF
@@ -764,9 +795,10 @@ fi
 # script or a stale shim, and a script that calls grep makes the shim exec a
 # script that execs the shim, without bound: one `sh` spun 13 h until a kernel
 # panic. Three layers, each proved here: the resolver ignores the caller's PATH
-# (H1), setup refuses a target that is not a binary (H2 the predicate, H3 end
-# to end), and the shim refuses its own re-entry (H4, H5 the control, H6 a
-# real two-level chain, depth-capped so a broken guard ends in milliseconds).
+# (H1 a fresh shell, H1b this process's command hash), setup refuses a target
+# that is not a binary (H2 the predicate, H3 end to end) and a leaked flag (H8),
+# and the shim refuses its own re-entry (H4, H5 the control, H6 a real two-level
+# chain, depth-capped so a broken guard ends in milliseconds; H7 its own cap).
 echo "— H: shim hardening —"
 mkdir -p "$TOPTMP/poison"
 printf '%s\n' '#!/bin/sh' 'echo poison-grep-ran >&2' 'exit 0' > "$TOPTMP/poison/grep"
@@ -782,6 +814,24 @@ elif [ -n "$h1" ] && [ "$h1" = "$REAL_GREP" ] && [ "$h1" != "$TOPTMP/poison/grep
   pass "H1: in a fresh shell whose PATH starts with a #!/bin/sh grep (control: $h1c) the resolver still returns $h1"
 else
   fail_ "H1 resolver" "in a fresh shell under the poisoned PATH the resolver returned '$h1' (REAL_GREP=$REAL_GREP)"
+fi
+# H1b: the same threat from INSIDE this process — a poison grep hashed here (run
+# once with the poison dir first in PATH) answers `command -v` whatever PATH says,
+# in a $(…) subshell too (measured, bash 3.2: the re-review's probe). The resolver
+# must start with `hash -r`. The PATH restore flushes the table on 3.2 (measured);
+# the explicit `hash -r` after it does not rely on that.
+h1b_old_path="$PATH"
+PATH="$TOPTMP/poison:$PATH"
+grep -c x /dev/null >/dev/null 2>&1
+h1bh="$(hash -t grep 2>/dev/null)"
+h1b="$(bl370_resolve_grep 2>/dev/null)"
+PATH="$h1b_old_path"; hash -r
+if [ "$h1bh" != "$TOPTMP/poison/grep" ]; then
+  fail_ "H1b control" "the poison grep was not hashed in this process (hash -t: '$h1bh') — the case cannot discriminate"
+elif [ -n "$h1b" ] && [ "$h1b" = "$REAL_GREP" ]; then
+  pass "H1b: with the poison grep hashed in this process (hash -t: poison) the resolver still returns $h1b"
+else
+  fail_ "H1b resolver" "with the poison grep hashed in this process the resolver returned '$h1b' (REAL_GREP=$REAL_GREP)"
 fi
 : > "$TOPTMP/poison/plain"; chmod 644 "$TOPTMP/poison/plain"
 h2=""
@@ -843,6 +893,33 @@ if [ "$h6rc" -eq 97 ] && [ "$(wc -l < "$h6log" | tr -d ' ')" = "1" ] && grep -q 
   pass "H6: shim -> wrapper -> shim stops at the second entry (rc 97, one spawn logged, no depth cap)"
 else
   fail_ "H6 chain" "rc=$h6rc (want 97; 86 = depth cap, the shim recursed); spawn-log lines=$(wc -l < "$h6log" | tr -d ' '); stderr: $(head -c 200 "$TOPTMP/h6.err" | tr '\n' ' ')"
+fi
+
+# H7: the depth cap inside the real shim — entered with BL370_SHIM_DEPTH=6 (and
+# no BL370_SHIM_ACTIVE) it exits 86 without exec'ing. The cap is the counter's own
+# proof; against a target that scrubs its environment it adds nothing (the flag and
+# the counter travel together) — recorded on `## BL-370:` as a residual.
+h7log="$TOPTMP/h7.log"; : > "$h7log"
+h7rc=0; BL370_SHIM_DEPTH=6 BL370_SPAWNLOG="$h7log" "$TOPTMP/shim/grep" -c '^' "$TOPTMP/h4.in" > "$TOPTMP/h7.out" 2> "$TOPTMP/h7.err" || h7rc=$?
+if [ "$h7rc" -eq 86 ] && [ ! -s "$h7log" ] && [ ! -s "$TOPTMP/h7.out" ] && grep -q -F -- 'depth' "$TOPTMP/h7.err"; then
+  pass "H7: entered at depth 6 the shim exits 86 with no exec and no spawn-log line"
+else
+  fail_ "H7 depth cap" "rc=$h7rc (want 86); spawn-log bytes=$(wc -c < "$h7log" | tr -d ' ') stdout bytes=$(wc -c < "$TOPTMP/h7.out" | tr -d ' ') stderr: $(head -c 160 "$TOPTMP/h7.err" | tr '\n' ' ')"
+fi
+# H8: a BL370_SHIM_ACTIVE leaked from the caller's environment would make every
+# shim entry exit 97 and H5/H6 tell the wrong story (a re-entry that never
+# happened); setup refuses it instead. Nested like H3.
+if [ -n "${BL370_SELFCASE:-}" ]; then
+  skip_ "H8" "inner run of the suite (BL370_SELFCASE set) — not nesting again"
+else
+  h8rc=0
+  BL370_SELFCASE=1 BL370_SHIM_ACTIVE=1 bash "$SCRIPT_DIR/${0##*/}" > "$TOPTMP/h8.out" 2>&1 </dev/null || h8rc=$?
+  if [ "$h8rc" -ne 0 ] && grep -q -F -- '[FAIL] setup' "$TOPTMP/h8.out" && grep -q -F -- 'BL370_SHIM_ACTIVE is set in the caller' "$TOPTMP/h8.out" \
+     && grep -q -F -- 'Results: 0 passed, 1 failed, 0 skipped' "$TOPTMP/h8.out"; then
+    pass "H8: with BL370_SHIM_ACTIVE leaked into its environment the suite refuses at setup (rc $h8rc): 0 passed, 1 failed"
+  else
+    fail_ "H8 leaked flag" "rc=$h8rc; expected '[FAIL] setup … BL370_SHIM_ACTIVE is set in the caller …' and 'Results: 0 passed, 1 failed, 0 skipped'; got: $(grep -E '^[[:space:]]*\[FAIL\]|^Results:' "$TOPTMP/h8.out" | head -n 3 | tr '\n' ' ' | cut -c1-220)"
+  fi
 fi
 
 # ── S: the sync pin on the real gate, then on mutated copies ───────────────────
@@ -928,5 +1005,13 @@ after=$(grep -c -F "git[[:space:]]+commit\\b'" "$MUT"); case "$after" in ''|*[!0
 if [ "$before" -eq 1 ] && [ "$after" -eq 0 ]; then
   expect_uncovered "S-m8 _is_git_commit regex lost its token" "$MUT" "_is_git_commit"
 else fail_ "S-m8" "classifier edit did not land (before=$before after=$after)"; fi
+
+# S-m11 (the re-review's numbering): a classifier fed a MODIFIED copy of the
+# command — a different string, so the classifier's regex says nothing about
+# $COMMAND itself. Credited as covered before `# BL-370-PIN-MODIFIED-COPY`.
+mutant_copy m11
+if insert_after_anchor "$MUT" "$ANCHOR" 'if _is_git_commit "${COMMAND//docker/git}"; then exit 0; fi'; then
+  expect_uncovered "S-m11 classifier fed a modified copy (\${COMMAND//docker/git})" "$MUT" "modified copy"
+else fail_ "S-m11" "anchor not unique"; fi
 
 tally

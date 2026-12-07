@@ -28517,15 +28517,16 @@ and off by default. `initialUserMessage` works only under `-p`, so `session-inta
 **What.** `scripts/pre-commit-gate.sh` is registered as a PreToolUse hook on `"matcher": "Bash"` with no filter
 (`scripts/lib/claude-settings.sh`), so it runs on every Bash tool call. The 1848-line script resolves `SCRIPT_DIR`,
 sources four libraries, parses to its end, reads stdin, extracts the command with `jq`, and then runs every classifier
-in turn — `_is_git_commit` eight times, `_is_gh_pr_create` three times, `_is_git_push_force` once, plus the three
-`SOIF_*` greps, the `process-checklist.sh --reset` grep and the `gh repo create --push` grep, each an `echo | grep`
+in turn — `_is_git_commit` eight times, `_is_gh_pr_create` three times, `_is_git_push_force` once, plus the two
+`SOIF_*` greps (four variable names between them), the `process-checklist.sh --reset` grep and the
+`gh repo create --push` grep, each an `echo | grep`
 spawn — before reaching the `IS_COMMIT`/`IS_PR` exit for a command that was never going to concern it. Claude Code's
-hook `if` filter was considered and deferred: it holds one permission rule per handler, so scoping the gate means one
+hook `if` filter was considered and deferred: it holds one permission rule per handler, so scoping the hook means one
 handler per command shape plus a minimum Claude Code version and the `## BL-353:` hook-roster propagation path. That is
 step 2 below, not this entry's fix.
 
 **Measured** (this Mac, bash 3.2.57, a `python3` harness around `subprocess.run`, 20 runs after 3 warm-ups, medians;
-payload `{"tool_name":"Bash","tool_input":{"command":"ls -la"}}`, cwd a phase-2 scaffold): the 72357274 gate took
+payload `{"tool_name":"Bash","tool_input":{"command":"ls -la"}}`, cwd a phase-2 scaffold): the 72357274 hook took
 **33.0 ms** for `ls -la` (min 32.1, max 40.6), **33.2 ms** for a 141-character `npm test … | tail -n 40` line, and
 **210.7 ms** for `git commit -m x` in a UAT-in-progress scaffold with `SKIP_LINT=1`. Where it goes: a bare `bash -c :`
 is 1.6 ms (the harness's own `/usr/bin/true` is 1.2); `bash` + `cat` of stdin 3.0; `jq -r` alone 1.9; `bash` + `cat`
@@ -28542,16 +28543,16 @@ the 1848 lines +2.0; one `echo | grep -qE` pipeline ~1.5, and the fifteen an `ls
 text holds none of `git`, `gh`, `process-checklist`, `SOIF_` (`# BL-370-FASTPATH-PREDICATE`, a `case` glob: no fork,
 no locale, `*` spans newlines). The four tokens are what every arm's trigger text contains; the predicate is
 substring-only and over-inclusive on purpose — `_is_git_commit` matches `echo digit commit`, so a word boundary would
-allow what the gate denies. Everything else falls through to the unchanged body, which skips its own `cat` when the
+allow what the hook denies. Everything else falls through to the unchanged body, which skips its own `cat` when the
 fast path already read stdin (`# BL-370-FASTPATH-READ-ONCE`). After: `ls -la` **5.1 ms** (min 4.9, max 5.6), the
 `npm test` line **5.0 ms**, `git commit -m x` **211.7 ms** (min 209.0, max 237.3 — unchanged within noise).
-`tests/test-bl370-gate-fast-path.sh` (unit lane): a differential over 58 commands and payload shapes against the gate
+`tests/test-bl370-gate-fast-path.sh` (unit lane): a differential over 58 commands and payload shapes against the hook
 with its fast-path fence stripped — and, once at this commit, against `git show 72357274:scripts/pre-commit-gate.sh`
 through `BL370_REFERENCE_GATE` — identical stdout, stderr, exit code and scaffold tree, every denying arm still
 denying; a grep-shim proof that the fast path fires for `ls -la` and not for `git commit`; and the SYNC pin, which
-derives every `$COMMAND`/`$INPUT` site from the gate's source (42 on this tree, 3 classifiers resolved from their
+derives every `$COMMAND`/`$INPUT` site from the hook's source (42 on this tree, 3 classifiers resolved from their
 bodies) and goes red when a site reachable for an arbitrary command carries no predicate token — proved on eight
-mutated copies, a top-level `docker push` arm among them. Mutants of the real gate: each token dropped (its arm's
+mutated copies, a top-level `docker push` arm among them. Mutants of the real hook: each token dropped (its arm's
 differential cases red), the predicate arm made unconditional (every arm case red), the allow arm neutered (the
 differential stays green by design; only the spawn proof goes red), the read-once guard removed (stdin read twice,
 every arm allowed, red everywhere), the `$#` guard widened (`--help` red). Nothing in the hook roster changes.
@@ -28560,20 +28561,38 @@ every arm allowed, red everywhere), the `$#` guard widened (`--help` red). Nothi
 first in PATH that execs the real `grep`. Resolved with `type -P grep` on the caller's PATH, that target could be a
 wrapper script or a stale shim, and a script that calls `grep` makes the shim exec a script that execs the shim,
 without bound — the leading explanation for the 2026-11-11 runaway, where one Bash call ran the differential harness,
-this suite and the commit check with stdin closed and left a single `sh` spinning 13 h until a kernel panic. Three
-layers, each with a mutation proof: `# BL-370-SHIM-REAL-GREP` resolves `grep` on `PATH=/usr/bin:/bin`, never the
-caller's (`BL370_REAL_GREP=<path>` replaces the resolution so the suite can be pointed at a script and watched
-refusing; the refusal below still applies to it); `# BL-370-SHIM-REFUSE-SCRIPT` refuses at setup — before any
-scaffold, mirror or shim exists — when the target is not a regular executable binary (first two bytes `#!`, a
-directory, a non-executable, a missing path), naming the path and the reason; `# BL-370-SHIM-REENTRY` is the
-loop-breaker inside the generated shim: entered with `BL370_SHIM_ACTIVE` already set it writes one stderr line and
-exits 97 instead of exec'ing, and exports it otherwise. Section H of `tests/test-bl370-gate-fast-path.sh` pins all
-three: H1 the resolver in a fresh shell whose PATH starts with a `#!/bin/sh` `grep` (an in-process H1 let the mutant
-live — bash's command hash answered for it), H2 the predicate, H3 the suite itself refusing end to end (rc 1, the
-path named, section F never reached), H4 the guard, H5 the control, H6 a shim → wrapper → shim chain depth-capped at
-5 so a guard that is missing or unexported ends in milliseconds with 86, not hours. 82 cases, 12 s on this Mac; five
-mutants (resolver on the caller's PATH, refusal removed, `#!` test dropped, guard line deleted, guard set without
-`export`) each turn their case red and restore green.
+this suite and the commit check with stdin closed and left a single `sh` spinning 13 h until a kernel panic. Four
+layers, each with a mutation proof: `# BL-370-SHIM-REAL-GREP` resolves `grep` after `hash -r` on
+`PATH=/usr/bin:/bin` — never the caller's PATH, and never this process's command hash, which answers `command -v`
+with whatever `grep` ran last, inside `$(…)` too (the re-review's probe, measured on bash 3.2; `BL370_REAL_GREP=<path>`
+replaces the resolution so the suite can be pointed at a script and watched refusing; the refusal below still applies
+to it); `# BL-370-SHIM-REFUSE-SCRIPT` refuses at setup — before any scaffold, mirror or shim exists — when the target
+is not a regular executable binary (first two bytes `#!`, a directory, a non-executable, a missing path), naming the
+path and the reason; `# BL-370-SHIM-ENV-CLEAN` refuses at setup when `BL370_SHIM_ACTIVE` is already in the caller's
+environment (every shim entry would exit 97 and H5/H6 would report a re-entry that never happened);
+`# BL-370-SHIM-REENTRY` is the loop-breaker inside the generated shim: entered with `BL370_SHIM_ACTIVE` already set it
+writes one stderr line and exits 97 instead of exec'ing, and exports it otherwise, with `# BL-370-SHIM-DEPTH` a
+`BL370_SHIM_DEPTH` counter beside it (exit 86 at 5). Section H of `tests/test-bl370-gate-fast-path.sh` pins them: H1
+the resolver in a fresh shell whose PATH starts with a `#!/bin/sh` `grep`, H1b the resolver with that `grep` hashed in
+the suite's own process, H2 the predicate, H3 the suite itself refusing end to end (rc 1, the path named, section F
+never reached), H4 the guard, H5 the control, H6 a shim → wrapper → shim chain depth-capped at 5 so a guard that is
+missing or unexported ends in milliseconds with 86, not hours, H7 the shim's own cap at depth 6, H8 the suite refusing
+a leaked flag. The sync pin gained `# BL-370-PIN-MODIFIED-COPY`: a classifier fed a modified copy of the command
+(`${COMMAND//docker/git}`, the re-review's m11) was credited as covered; a `${NAME` followed by anything but `}` or a
+`:-`/`:=`/`:?` default is now an unknown site (S-m11). 86 cases, 12 s on this Mac; nine mutants (resolver on the
+caller's PATH, `hash -r` dropped, refusal removed, `#!` test dropped, guard line deleted, guard set without `export`,
+depth cap removed, leaked-flag check removed, modified-copy rule reverted) each turn their case red and restore green.
+
+**Residuals (2026-12-05, re-review).** (a) The pin does not follow a classifier that stores `$1` in a global and reads
+it later through a `case` (the re-review's m10): the call site is credited, the deferred read is not seen. (b) `gh` as
+a bare substring also matches `high`, `right`, `thought`, so those commands gain nothing from the fast path — the safe
+direction, deliberate; a word boundary would allow what the hook denies, so this is not to be "fixed". (c) Pre-existing
+on both the fenced and the unfenced hook: token-less commit spellings (`g=git; $g commit`,
+`eval "$(printf 'g\151t …')"`, python `subprocess.run(["git","commit"])`, `git -C . commit`, `git -c k=v commit`,
+`GIT COMMIT`) are allowed; malformed JSON makes `jq` exit 5, which Claude Code treats as non-blocking, so the call is
+allowed; and the hook's `cat` of an open stdin is unbounded. (d) `BL370_SHIM_DEPTH` travels in the environment like
+the flag it sits beside, so a target that scrubs its environment before reaching `grep` defeats both; for the exec-loop
+shape (one PID) a marker keyed by `$$` would survive a scrub — not built.
 
 **Step 2 — deferred.** Scope the hook with Claude Code's `if` filter so the process is not started at all: one
 handler per command shape — `Bash(git commit *)`, `Bash(git push *)`, `Bash(gh pr *)`, `Bash(gh repo *)`,
@@ -28581,7 +28600,7 @@ handler per command shape — `Bash(git commit *)`, `Bash(git push *)`, `Bash(gh
 `process-checklist.sh` — each with `onFailure: "block"`. Blocked on (a) a ruling on a minimum Claude Code version of
 2.1.295 for generated projects, (b) measuring how an older build treats unknown handler fields (undocumented), and
 (c) `## BL-353:` hook-roster propagation to adopted and upgraded projects. Two things to carry into that design: a
-command matching two handlers (`git merge --no-commit x && git commit`) would run the gate twice, so the BL-171 ledger
+command matching two handlers (`git merge --no-commit x && git commit`) would run the hook twice, so the BL-171 ledger
 write needs a dedup check; and `if` inherits the permission-rule limits, so `git -C dir commit` and `git -c k=v commit`
 do not match `Bash(git commit *)` — the same hole `_is_git_commit` (BL-020) has today, and one the fast path's bare
 `git` substring does not share.
