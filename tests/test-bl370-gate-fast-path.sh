@@ -133,10 +133,11 @@ if [ ! -f "$GATE" ] || ! command -v jq >/dev/null 2>&1 || [ -z "$REAL_GREP" ]; t
   fail_ "setup" "scripts/pre-commit-gate.sh, jq or grep missing"
   tally
 fi
-# BL-370-SHIM-ENV-CLEAN: a BL370_SHIM_ACTIVE leaked from the caller's environment
-# would make every shim entry exit 97 and H5/H6 tell the wrong story (a re-entry
-# that never happened). Refuse at setup instead.
-[ -z "${BL370_SHIM_ACTIVE:-}" ] || { fail_ "setup" "BL370_SHIM_ACTIVE is set in the caller's environment; unset it (the F-case grep shim would read it as its own re-entry and exit 97 on every call)"; tally; }
+# BL-370-SHIM-ENV-CLEAN: a BL370_SHIM_ACTIVE or BL370_SHIM_DEPTH leaked from the
+# caller's environment would make every shim entry exit 97 (or 86) and H5/H6 tell
+# the wrong story (a re-entry or a recursion that never happened). Refuse at setup
+# instead — both names, the flag and the counter the same shim reads.
+[ -z "${BL370_SHIM_ACTIVE:-}${BL370_SHIM_DEPTH:-}" ] || { fail_ "setup" "BL370_SHIM_ACTIVE or BL370_SHIM_DEPTH is set in the caller's environment; unset both (the F-case grep shim would read them as its own re-entry or depth and exit 97 or 86 on every call)"; tally; }
 # BL-370-SHIM-REFUSE-SCRIPT: F's shim execs $REAL_GREP; a script there would make
 # it exec itself without bound. Refuse before any scaffold, gate or shim exists.
 if ! bl370_grep_is_binary "$REAL_GREP"; then
@@ -796,7 +797,8 @@ fi
 # script that execs the shim, without bound: one `sh` spun 13 h until a kernel
 # panic. Three layers, each proved here: the resolver ignores the caller's PATH
 # (H1 a fresh shell, H1b this process's command hash), setup refuses a target
-# that is not a binary (H2 the predicate, H3 end to end) and a leaked flag (H8),
+# that is not a binary (H2 the predicate, H3 end to end) and a leaked flag or
+# depth counter (H8, H8b),
 # and the shim refuses its own re-entry (H4, H5 the control, H6 a real two-level
 # chain, depth-capped so a broken guard ends in milliseconds; H7 its own cap).
 echo "— H: shim hardening —"
@@ -914,11 +916,26 @@ if [ -n "${BL370_SELFCASE:-}" ]; then
 else
   h8rc=0
   BL370_SELFCASE=1 BL370_SHIM_ACTIVE=1 bash "$SCRIPT_DIR/${0##*/}" > "$TOPTMP/h8.out" 2>&1 </dev/null || h8rc=$?
-  if [ "$h8rc" -ne 0 ] && grep -q -F -- '[FAIL] setup' "$TOPTMP/h8.out" && grep -q -F -- 'BL370_SHIM_ACTIVE is set in the caller' "$TOPTMP/h8.out" \
+  if [ "$h8rc" -ne 0 ] && grep -q -F -- '[FAIL] setup' "$TOPTMP/h8.out" && grep -q -F -- 'is set in the caller' "$TOPTMP/h8.out" \
      && grep -q -F -- 'Results: 0 passed, 1 failed, 0 skipped' "$TOPTMP/h8.out"; then
     pass "H8: with BL370_SHIM_ACTIVE leaked into its environment the suite refuses at setup (rc $h8rc): 0 passed, 1 failed"
   else
-    fail_ "H8 leaked flag" "rc=$h8rc; expected '[FAIL] setup … BL370_SHIM_ACTIVE is set in the caller …' and 'Results: 0 passed, 1 failed, 0 skipped'; got: $(grep -E '^[[:space:]]*\[FAIL\]|^Results:' "$TOPTMP/h8.out" | head -n 3 | tr '\n' ' ' | cut -c1-220)"
+    fail_ "H8 leaked flag" "rc=$h8rc; expected '[FAIL] setup … is set in the caller …' and 'Results: 0 passed, 1 failed, 0 skipped'; got: $(grep -E '^[[:space:]]*\[FAIL\]|^Results:' "$TOPTMP/h8.out" | head -n 3 | tr '\n' ' ' | cut -c1-220)"
+  fi
+fi
+# H8b: the same for BL370_SHIM_DEPTH, the counter the shim also reads — leaked at
+# 6 it would make every shim entry exit 86 and H5/H6 blame a recursion that never
+# ran (the follow-up review's probe). Nested like H8.
+if [ -n "${BL370_SELFCASE:-}" ]; then
+  skip_ "H8b" "inner run of the suite (BL370_SELFCASE set) — not nesting again"
+else
+  h8brc=0
+  BL370_SELFCASE=1 BL370_SHIM_DEPTH=6 bash "$SCRIPT_DIR/${0##*/}" > "$TOPTMP/h8b.out" 2>&1 </dev/null || h8brc=$?
+  if [ "$h8brc" -ne 0 ] && grep -q -F -- '[FAIL] setup' "$TOPTMP/h8b.out" && grep -q -F -- 'is set in the caller' "$TOPTMP/h8b.out" \
+     && grep -q -F -- 'Results: 0 passed, 1 failed, 0 skipped' "$TOPTMP/h8b.out"; then
+    pass "H8b: with BL370_SHIM_DEPTH=6 leaked into its environment the suite refuses at setup (rc $h8brc): 0 passed, 1 failed"
+  else
+    fail_ "H8b leaked depth" "rc=$h8brc; expected '[FAIL] setup … is set in the caller …' and 'Results: 0 passed, 1 failed, 0 skipped'; got: $(grep -E '^[[:space:]]*\[FAIL\]|^Results:' "$TOPTMP/h8b.out" | head -n 3 | tr '\n' ' ' | cut -c1-220)"
   fi
 fi
 
