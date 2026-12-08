@@ -29628,7 +29628,8 @@ a mutation proof per decision line on this host — on CI the four SIGINT lines'
 `fix/bl370-gate-fast-path`, item 1 of `## BL-369:`'s plan, which reserves BL-370 for it; no `## BL-370:` entry exists
 yet (residual 7).
 
-**Residuals (2026-12-05).** (1) CI runs the live cases as skips: `CDF_FIXTURE_PIN` in
+**Residuals (2026-12-05).** (1) [Resolved 2026-12-08 by `8db2317c`, Karl's ruling C1: the pin is now CDF v4.6.0
+(`d4e6f391`), and the suite runs 64/0/0 in the CI shape.] CI runs the live cases as skips: `CDF_FIXTURE_PIN` in
 `tests/test-helpers/cdf-fixture.sh` is CDF 4.4.1 (`4180f22b`), below the 4.6.0 floor, so V1–V4 (live kills), I1–I4
 (Ctrl-C) and MI1–MI5 (the mutation proofs of the four SIGINT lines, one skip row) SKIP BY NAME on the runner (51 passed,
 0 failed, 9 skipped) and run only on a host with a 4.6.0 clone — on CI the Ctrl-C fix is pinned by nothing. Karl's call:
