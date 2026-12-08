@@ -320,7 +320,7 @@ jobs:
         # `## BL-322:` S5. The cases that need a REAL Development Guardrails
         # (CDF) clone (bl320 R10/E1, upgrade-cdf-refresh T1/T3-T5, bl318-g4g6
         # P4/P4m/P4u) read ONE fixture: CDF at the full commit id pinned in
-        # tests/test-helpers/cdf-fixture.sh (CDF_FIXTURE_PIN, v4.4.1), fetched
+        # tests/test-helpers/cdf-fixture.sh (CDF_FIXTURE_PIN, v4.6.0), fetched
         # here once per leg with its whole history (the repository is ~0.5MB)
         # and refused unless `git rev-parse HEAD` is the pin. Each suite copies
         # it into its own temp dir, so no suite can change it, and under CI a

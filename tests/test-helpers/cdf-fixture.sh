@@ -35,8 +35,10 @@
 # every leg: the fixture is a hard dependency of the lane, on purpose (a
 # skipped fetch would let the real-clone cases fail on every leg anyway).
 
-# CDF v4.4.1: the merge of PR #27 (kraulerson/claude-dev-framework), 2026-10-07.
-CDF_FIXTURE_PIN=4180f22be0a8b4410aeaa4e65800aed8e2299805   # BL-322-S5-FIXTURE-PIN
+# CDF v4.6.0: the merge of PR #59 (kraulerson/claude-dev-framework), 2026-12-03 —
+# the first release with scripts/run-limited.sh, so the `## BL-374:` live cases
+# run on CI instead of skipping. Was v4.4.1 (4180f22b, PR #27) until then.
+CDF_FIXTURE_PIN=d4e6f3915084d0b962848de4ccaa222d234ac466   # BL-322-S5-FIXTURE-PIN
 CDF_FIXTURE_URL=https://github.com/kraulerson/claude-dev-framework.git
 CDF_FIXTURE_WHY=""
 CDF_FIXTURE_FROM=""

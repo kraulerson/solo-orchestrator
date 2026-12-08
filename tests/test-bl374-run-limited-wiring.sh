@@ -23,7 +23,8 @@
 #             to end: a child that outlives a 2 s limit is killed WITH its
 #             grandchild, rc 124 reaches the tally by name, stdin passes through,
 #             and a SIGINT to the runner stops the run and ends the running
-#             child. Below 4.6.0 (the CI pin is CDF 4.4.1 today) they SKIP BY
+#             child. Below 4.6.0 (the CI pin was CDF 4.4.1 until `## BL-374:`'s
+#             follow-up moved it to 4.6.0) they SKIP BY
 #             NAME and are counted; a skip is not a pass and the tally says so.
 #
 #   W1  present (4.6.0 + file): notice names the version; mode present; the

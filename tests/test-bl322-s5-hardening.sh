@@ -15,7 +15,7 @@
 # seam tests/test-bl284-verify-install-context.sh already uses), so `--auto-fix`
 # finds one and never fetches. The real-clone cases read ONE pinned fixture
 # through tests/test-helpers/cdf-fixture.sh: SOIF_TEST_CDF_FIXTURE, a clone of
-# CDF at 4180f22 (v4.4.1) that the unit-shard and full jobs fetch once and check;
+# CDF at d4e6f39 (v4.6.0) that the unit-shard and full jobs fetch once and check;
 # each suite copies it into its own temp dir. Under CI a missing or wrong
 # fixture FAILS; locally a suite may fall back to ~/.claude-dev-framework when
 # it is new enough and has the history, and otherwise skips.
@@ -39,7 +39,7 @@
 #   X7  … a pinned fixture that does not meet a suite's need: FAIL (move the pin)
 #   W1  the unit-shard and full jobs each fetch the fixture before the tests
 #       run, export SOIF_TEST_CDF_FIXTURE, and cannot pass a failed fetch
-#   W2  the pin is CDF v4.4.1's full commit id; the fetch gives up on a stalled
+#   W2  the pin is CDF v4.6.0's full commit id; the fetch gives up on a stalled
 #       transfer, and (W1) the step has its own timeout (review R-S5-6)
 #   C1  tests/test-upgrade-cdf-refresh.sh under CI with no fixture and an empty
 #       HOME: rc 1, its four real-clone cases FAIL naming the fixture, none
@@ -70,7 +70,7 @@ trap 'chmod -R u+rwX "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT INT TERM
 newtmp() { mktemp -d "$WORK/tXXXXXX"; }
 CASE_DETAIL=""
 HELPER=tests/test-helpers/cdf-fixture.sh
-PIN_V441=4180f22be0a8b4410aeaa4e65800aed8e2299805
+PIN_WANT=d4e6f3915084d0b962848de4ccaa222d234ac466   # CDF v4.6.0 (was v4.4.1, 4180f22b)
 rgit() { GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git "$@"; }
 
 # ── H: the three verify-install suites touch no network and no inherited HOME ─
@@ -276,10 +276,10 @@ case_W1() {   # FW — the fetch step, in both jobs, before the tests
   CASE_DETAIL="$bad"
   [ -z "$bad" ]
 }
-case_W2() {   # FW — the pin is CDF v4.4.1, in full; a stalled fetch gives up
+case_W2() {   # FW — the pin is CDF v4.6.0, in full; a stalled fetch gives up
   local p=""
   p="$(sed -n 's/^CDF_FIXTURE_PIN=\([0-9a-f]*\) .*/\1/p' "$1/$HELPER")"
-  [ "$p" = "$PIN_V441" ] || { CASE_DETAIL="the pin is '$p', want $PIN_V441"; return 1; }
+  [ "$p" = "$PIN_WANT" ] || { CASE_DETAIL="the pin is '$p', want $PIN_WANT"; return 1; }
   grep -E '^[^#]*fetch -q --no-tags' "$1/$HELPER" | grep -qF -- '-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30' \
     || { CASE_DETAIL="the fetch does not give up on a stalled transfer (review R-S5-6)"; return 1; }
 }
@@ -321,7 +321,7 @@ check "X6: locally, HOME's clone when it qualifies; otherwise a skip" case_X6
 check "X7: a pinned fixture short of a suite's need fails" case_X7
 echo "=== W — the workflow ==="
 check "W1: the unit-shard and full jobs fetch the fixture before the tests and cannot pass a failed fetch" case_W1
-check "W2: the pin is CDF v4.4.1's full commit id, and a stalled fetch gives up" case_W2
+check "W2: the pin is CDF v4.6.0's full commit id, and a stalled fetch gives up" case_W2
 echo "=== C — the suites that read it ==="
 check "C1: upgrade-cdf-refresh under CI with no fixture fails its four real-clone cases; none skips" case_C1
 check "C2: bl320, g4g6 and upgrade-cdf-refresh read the clone through the helper, and its rc 1 fails" case_C2
