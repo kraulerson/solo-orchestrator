@@ -28451,7 +28451,7 @@ before and after a scaffold.
 **Category:** Bug (Currency System, plan staging)
 **Severity:** Low today, Medium once plans can be applied — `--plan` stages, and no `--apply` exists yet, so nothing
 is overwritten; the staged item is a latent overwrite of the owner's own file
-**Status:** Open
+**Status:** Closed — fixed 2026-12-08 on branch fix/bl365-plan-existing-file (`2535cb11`)
 
 **What.** `_soif_plan_derive_items` (`scripts/lib/plan-staging.sh`) emits an `add` item for a framework file that is
 absent from `currency.files{}` without checking whether the path exists on disk. Adoption keeps an adoptee's own
@@ -28467,6 +28467,15 @@ the framework's guide as an add over its own file. Reachable before `## BL-361:`
 
 **Direction (not done here).** In the add-detection loop, a path that exists on disk is a notice ("the framework ships
 a file of this name; yours is kept"), never an add item. Pin it with a case on an adoptee that kept a guide.
+
+**Fix.** `_soif_plan_derive_items`'s add-detection loop now checks the project after the upstream-source check: a
+shipped, untracked path that exists on disk (or is a symlink) writes a `kept` notice ("the framework ships a file of
+this name; yours is kept: <path> ...") and `continue`s, so no add item, selection line or `/dev/null` diff is staged.
+Absent paths still add; tracked paths keep their classification. Marker `# BL-365-EXISTING-NOT-ADD`. Pinned by
+`t_adoptee_kept_file_is_notice_not_add` in `tests/test-plan-staging.sh` (adoptee guide on disk, out of files{}: no add
+item, a `(kept)` notice, file byte-identical; control: an absent shipped file is still an add). RED before the fix
+(25 passed, 1 failed), GREEN after (26/0); mutation: the condition forced to `if false; then` gave 25/1, restored
+byte-identical gave 26/0. Not added to `tests/test-bl099-guard-coverage.sh`'s plan rows (left open).
 
 ## BL-366: adoption never installs the `templates/generated/*.tmpl` skeletons init.sh copies into every scaffold
 
