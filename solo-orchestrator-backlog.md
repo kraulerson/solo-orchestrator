@@ -27339,6 +27339,16 @@ the 276 canonical suites, each once, and matches the fitted layout suite for sui
 `tests/test-delta-severability.sh` 14/0, `bash scripts/lint-tests-registered.sh` and `bash scripts/lint-bl-markers.sh`
 rc 0.
 
+**First runs and one re-pin (2026-12-09).** On PR #549's run 48231116947 and PR #550's run 48236143271 two legs
+crossed the 576 s line. `adopt-d` ran 581 s and 582 s with near-identical suite spans (558.9 s and 557.7 s,
+`tests/test-bl322-s3-ignore-preflight.sh` at 282 s both times), so the fit under-read that suite rather than meeting a
+slow runner; `approval` ran 552 s and 578 s (suites 541.5 s on the second run, `tests/test-bl310-adopt-symlink-write.sh`
+210.2 s, against a fitted 489 s mean), so it was under-read too. `tests/test-brownfield-wp11-archive-classes.sh`
+(52.9 s) left `pin_adopt_d` for `rest` (unpinned): projected `adopt-d` ~529 s, `rest` ~444 s / 520 s on those runs and
+~453 s / 521 s in the fit. A first cut (`acf0b7bf`) sent it to `slow-misc` on one run's 367 s; the review measured 493 s
+on the other run and 487 / 575 s in the fit (~546 s / 628 s with wp11), so `rest` replaced it. `approval` is the next
+leg to re-pin if it crosses the line again; `lint-scan` (572 s, 559 s) is the one after.
+
 ## BL-351: adoption writes outside the repository when the adoptee's `.claude` is a symlink to a folder outside it
 
 **Logged:** 2026-10-17 (carried from two Closed entries that listed it: `## BL-225:` residual (0) and `## BL-318:`'s
