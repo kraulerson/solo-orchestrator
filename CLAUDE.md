@@ -457,7 +457,7 @@ here.
   - **Adding a test is still a ONE-LINE edit** — append it to the canonical
     array. The lane is sharded (matrix `shard: [lint-sweep, lint-scan, sast,
     slow-misc, adopt, adopt-b, adopt-c, commit-hooks, mcp, mcp-mutants, approval,
-    ledger, adopt-d, adopt-e, rest]`, fifteen legs since 2026-10-30), but only the
+    ledger, adopt-d, adopt-e, adopt-f, rest]`, sixteen legs since 2026-12-08), but only the
     measured long poles are pinned to a shard by the `pin_*` arrays; `rest`
     is the COMPLEMENT, so a new entry lands there automatically. Keep `rest`
     light: every new suite lands in it, so a suite pinned INTO it spends the

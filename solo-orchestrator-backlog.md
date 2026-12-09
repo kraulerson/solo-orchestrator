@@ -27265,17 +27265,21 @@ line `ubuntu-26.04`: 48213574343, 48208502563, 48200943855, 48199218724, 4778666
 47548089602, 47547060074, 47388964401, 47273921262, 47271909915 and 47268965151. Spans as above, from the previous
 suite's PASS or FAIL line to the suite's own. The time outside the suites (each job's seconds from the jobs API less
 its span from `partition verified` to its last PASS or FAIL line) is 24.4s on average over the 195 legs, 15.3s-36.8s,
-and does not shrink with more legs. Three adjustments: `tests/test-bl374-run-limited-wiring.sh` ran 1.0s-1.5s on the
-seven runs before its live cases and takes 103.4s there; `tests/test-bl370-gate-fast-path.sh`, absent from five runs,
-takes its largest span; and `tests/test-bl322-s2-project-rules.sh` (198.6s-230.9s on five runs, 293.7s-370.7s on
-eight, the seven most recent among them), `tests/test-brownfield-wp4-driver.sh` and
-`tests/test-f015-tamper-pin-allowlist.sh` read bimodal, cause not isolated, so their low spans take the high mode's
-mean. The 276 suites then sum to 7201s a run on average: 24.4s + 7201/15 = 504s a leg if fifteen were perfectly
-balanced, 474s for sixteen.
+and does not shrink with more legs. Three adjustments: `tests/test-bl374-run-limited-wiring.sh` ran its live cases
+on four runs (103.0s-103.4s), skipped them on six (1.0s-1.5s) and was absent from three, and takes 103.4s on those
+nine; `tests/test-bl370-gate-fast-path.sh`, absent from six runs, takes its largest span there; and
+`tests/test-bl322-s2-project-rules.sh` (198.6s-230.9s on five runs, 293.7s-370.7s on the other eight),
+`tests/test-brownfield-wp4-driver.sh` and `tests/test-f015-tamper-pin-allowlist.sh` (with
+`tests/test-bl261-contributor-sast-live.sh`, all four then in `adopt-b`) were fast on the same five runs,
+47548089602, 47547060074, 47388964401, 47271909915 and 47268965151: a fast runner for the whole job. To stay
+conservative the first three suites' spans on those runs take their slower mode's mean; bl261 (17.5s-19.2s there,
+22.5s-27.9s elsewhere) is counted as measured. The 276 suites then sum to 7201s a run on average.
 
-*Fifteen legs cannot hold it.* The same search as the 26.04 refit (simulated annealing over the suites of 12s or more,
-many seeds, fewest moves) over fifteen legs left some leg at 599s or more on some input, at 27-41 moves. Sixteen
-reached every target: each leg's mean at or below 490s and its worst input at or below 576s, with `sast` held to 450s
+*Fifteen legs cannot hold it.* Perfectly balanced, fifteen legs average 24.4s + 7201/15 = 504s each, above the 490s
+mean target, and about 641s on a job at the observed 1.28 factor (below); sixteen average 474s. The two fifteen-leg
+layouts the search kept had their heaviest leg at a 523s and a 544s mean. Sixteen, fitted by the same search as the
+26.04 refit (simulated annealing over the suites of 12s or more, many seeds, fewest moves), reached every target:
+each leg's mean at or below 490s and its worst input at or below 576s, with `sast` held to 450s
 and 500s (semgrep registry-slow evenings; bl132, bl118, bl200-syntax-canary and bl288 stay on it) and `rest` to 430s
 and 480s (room for the suites that land there). The layout taken has 26 moves, the fewest found.
 
@@ -27317,8 +27321,14 @@ wp10b-own-scan `rest` -> `lint-sweep`.
 47547060074) read at most 572s on them and up to 613s on the other five (`adopt-d`, on 47268965151): the overfit this
 entry has recorded since the first fit, again. Sixteen legs balanced exactly would still read about 602s at 1.28; a
 seventeenth leg would bring that to about 568s. The 720s cap is what holds, and this branch's own `unit-shard` runs
-are the first measurement of the sixteen legs. Ten older `WAS HERE` notes in `tests.yml` still name the array a moved
-suite left (as the `pin_sast` note on bl131 already did); the array itself is authoritative.
+are the first measurement of the sixteen legs. On five of these runs no `unit-shard` job waited more than 20s to
+start (jobs API, `created_at` to `started_at`); a seventeenth leg adds one more job against the account's limit on
+jobs running at once, which this entry does not measure.
+
+*Location notes, corrected in `fec8fe97`.* `df753a7f` left 22 `WAS HERE` and "is in" notes in `tests.yml` naming
+an array their suite is no longer in: twelve made stale by its own moves and ten already stale at `2061e099` (bl131,
+wp2-scout-sections, wp4-driver, bl322-s3, bl318-g1, bl318-g4g6 twice, wp11-archive-classes twice, bl311-d). Each now
+reads "was in X until D and is in Y", re-derived against the selection script's output for every leg.
 
 *Checked on `df753a7f`.* The job's own selection script, extracted up to `failed=()` and run with `SHARD_TOTAL=16` for
 each leg, prints `partition verified: 88 pinned + 188 rest == 276 canonical` in all sixteen, rc 0; the legs' union is
