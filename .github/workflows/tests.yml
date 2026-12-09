@@ -889,7 +889,8 @@ jobs:
             #    S2's second placement, after the cap cancelled `adopt` at 722s on
             #    run 37676814405). It went back to `pin_adopt` on 2026-10-07,
             #    when the tenth leg took two suites out of `adopt` (see the
-            #    `pin_adopt_b` note), and is in `pin_adopt_d` since 2026-10-30.
+            #    `pin_adopt_b` note), was in `pin_adopt_d` from 2026-10-30 until
+            #    2026-12-09, and is in `rest` since (see the `pin_adopt_d` note).
             # wp4-driver WAS HERE until 2026-10-30 (BL-350, the 26.04 refit) and is in `pin_adopt_b`.
             # bl311-d-relayed-escape WAS HERE during the 26.04 refit, was back in `rest` from 2026-10-30 until 2026-12-08 and is in `pin_slow_misc`: on PR #530's run 41133149117, the first all-26.04 run of fifteen legs, `lint-sweep` took 581s (over BL-350's 576s line) with it at 50.7s; `rest` took 467s.
             tests/test-bl318-g1-test-command.sh                         # 78.5s, 77.9s and 75.5s on the three 26.04 runs, 45.5s-77.3s on the twelve 24.04 runs of the `adopt-d` note — from `adopt`
@@ -1065,7 +1066,8 @@ jobs:
             # wp9d-window-rehearsal WAS HERE until 2026-10-30 (BL-350, the 26.04 refit), was in `pin_lint_scan` until 2026-12-08 and is in `pin_adopt_f`.
             # wp11-archive-classes WAS HERE and moved out on 2026-10-07 (to
             #    `pin_adopt`, then to `pin_lint_sweep`, and back to `pin_adopt`
-            #    with the tenth leg; in `pin_adopt_d` since 2026-10-30): this leg's
+            #    with the tenth leg; in `pin_adopt_d` from 2026-10-30 until 2026-12-09,
+            #    in `rest` since): this leg's
             #    job ran 652s and 630s of 720s on PR #502's run and the main run
             #    after it.
             # upgrade-sync-framework WAS HERE until 2026-10-19 (BL-350) and is in `pin_adopt_c`.
@@ -1124,7 +1126,6 @@ jobs:
             tests/test-bl322-zsh-legs.sh                                # 19.0s, 22.8s and 13.0s on the three 26.04 runs, 12.7s-24.6s on the twelve 24.04 runs of the `adopt-d` note — from `rest`
             tests/test-brownfield-wp1-scout.sh                          # 56.9s, 67.8s and 46.0s on the three 26.04 runs, 40.1s-61.7s on the twelve 24.04 runs of the `adopt-d` note — from `rest`
             tests/test-bl311-d-relayed-escape.sh                        # 39.1s mean, 29.1s-50.2s on the thirteen runs of the `adopt-f` note — from `rest`
-            tests/test-brownfield-wp11-archive-classes.sh               # 52.9s on both runs after the sixteen-leg refit (48231116947, 48236143271) — from `adopt-d` (2026-12-09), where it kept that leg at 581-582s; slow-misc ran 367s
           )
           # ── `adopt` — the brownfield adoption suites (2026-09-24) ─────────
           # PR #444 measured four legs within 140s of the 720s cap: lint-scan
@@ -1153,7 +1154,7 @@ jobs:
             # the cap cancelled this leg at 722s with every suite finished, 605s
             # of tests behind a 117s setup. It went to `pin_lint_sweep`, and came
             # back on 2026-10-07 when wp4 and bl322-s3 left (the `pin_adopt_b` note).
-            # wp11-archive-classes WAS HERE until 2026-10-30 (BL-350, the 26.04 refit) and is in `pin_adopt_d`.
+            # wp11-archive-classes WAS HERE until 2026-10-30 (BL-350, the 26.04 refit), was in `pin_adopt_d` until 2026-12-09 and is in `rest`.
             # bl322-s4-wording WAS HERE until 2026-10-19 (BL-350) and is in `pin_adopt_c`.
             # The two BL-282/BL-301 `--set-answer` suites (PR #453, 2026-10-16): in `rest` they
             # would take that leg from 643s to ~682s of 720s (job times on main run
@@ -1411,9 +1412,11 @@ jobs:
           pin_adopt_d=(
             tests/test-bl322-s3-ignore-preflight.sh                     # 266.2s, 213.5s and 259.7s on the three 26.04 runs, 176.0s-254.1s on the twelve 24.04 runs of the `adopt-d` note — from `adopt-b`
             tests/test-delta-wp5-hotfix-retro.sh                        # 204.3s, 200.4s and 205.0s on the three 26.04 runs, 136.2s-231.5s on the twelve 24.04 runs of the `adopt-d` note — from `lint-sweep`
-            # brownfield-wp11-archive-classes was in `pin_adopt_d` until 2026-12-09 and is in `pin_slow_misc`:
+            # brownfield-wp11-archive-classes was in `pin_adopt_d` until 2026-12-09 and is in `rest` (unpinned):
             # after the sixteen-leg refit this leg ran 581s and 582s (runs 48231116947, 48236143271; suites
-            # 558.9s and 557.7s, bl322-s3 at 282s both times) — 6s over the 576s line on two consecutive runs.
+            # 558.9s and 557.7s, bl322-s3 at 282s both times) — 5s and 6s over the 576s line. `rest` was
+            # chosen over `slow-misc` (367s and 493s on those runs, 487/575 in the refit fit): with wp11's
+            # ~53s, `rest` projects ~444s/520s observed and ~453s/521s fitted, `slow-misc` ~546s/628s.
             tests/test-lint-no-live-remote.sh                           # 13.6s mean, 10.0s-17.0s on the thirteen runs of the `adopt-f` note — from `rest`
           )
           pin_adopt_e=(
