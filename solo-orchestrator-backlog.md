@@ -27339,6 +27339,12 @@ the 276 canonical suites, each once, and matches the fitted layout suite for sui
 `tests/test-delta-severability.sh` 14/0, `bash scripts/lint-tests-registered.sh` and `bash scripts/lint-bl-markers.sh`
 rc 0.
 
+**First runs and one re-pin (2026-12-09).** PR #549's run 48231116947 and PR #550's run 48236143271 put every leg
+under the 576 s line except `adopt-d`, at 581 s and 582 s: its suite spans were near-identical (558.9 s and 557.7 s,
+`tests/test-bl322-s3-ignore-preflight.sh` at 282 s both times), so the fit under-read that suite rather than meeting a
+slow runner. `tests/test-brownfield-wp11-archive-classes.sh` (52.9 s) moved to `slow-misc`, the lightest leg (367 s), in
+`acf0b7bf`: projected `adopt-d` ~529 s, `slow-misc` ~420 s. `lint-scan` (572 s and 559 s) is the next leg to watch.
+
 ## BL-351: adoption writes outside the repository when the adoptee's `.claude` is a symlink to a folder outside it
 
 **Logged:** 2026-10-17 (carried from two Closed entries that listed it: `## BL-225:` residual (0) and `## BL-318:`'s
