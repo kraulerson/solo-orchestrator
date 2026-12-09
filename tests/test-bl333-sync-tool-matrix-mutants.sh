@@ -2,7 +2,7 @@
 # tests/test-bl333-sync-tool-matrix-mutants.sh — `## BL-333:`'s MUTATION PROOFS,
 # split out of tests/test-bl333-sync-tool-matrix.sh (R-BL333-14) so the cases and
 # the mutants each run on a unit-shard leg of their own (.github/workflows/tests.yml,
-# `pin_adopt` and `pin_lint_scan`). As one file, unpinned in `rest`, they would
+# `pin_approval` since 2026-12-08, and `pin_lint_scan`). As one file, unpinned in `rest`, they would
 # have taken that leg (566s on main run 39629060444) past BL-350's 576s line.
 #
 # THIS FILE OWNS NO CASE. It SOURCES tests/test-bl333-sync-tool-matrix.sh, which,

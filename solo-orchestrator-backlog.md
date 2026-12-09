@@ -27023,7 +27023,8 @@ project"), before `44b3d13`.
 **Status:** Closed — 2026-10-19 (fix `382c80e`; refit to four runs in `ae00781`; `slow-misc` re-balanced 2026-10-30 in
 `ea9361a0`, "Re-measured 2026-10-29" below; fifteen legs fitted to ubuntu-26.04 in `d153ea48`, "Re-fitted for
 ubuntu-26.04" below; bl311-d-relayed-escape back in `rest` in `e51e09e5`). The fifteen legs' first runs on
-ubuntu-26.04, PR #530's, are in "Measured on 26.04, and one move back" below.
+ubuntu-26.04, PR #530's, are in "Measured on 26.04, and one move back" below. Sixteen legs since 2026-12-08 in
+`df753a7f`: "Refit (2026-12-08, Karl's ruling L1)" below.
 
 **What.** On `main` run 39003021516 (push of `08e940f`, after the eleventh leg, PR #510), `unit-shard (adopt)`
 took 640s and `unit-shard (slow-misc)` 620s of the 720s cap (`timeout-minutes: 12`); `approval` took 265s.
@@ -27253,6 +27254,90 @@ under 510s on its fifteen inputs. Main's push run of the merge, 41145572121 (`cc
 read `adopt-c` and `mcp-mutants` at 585s each, over the line, and `rest` 450s (the moved suite 38.2s): the next run
 over 576s that "At the line, not under it" expects, with the 720s cap holding. Job seconds from
 `gh api repos/kraulerson/solo-orchestrator/actions/runs/<id>/jobs`, spans from each leg's log as above.
+
+**Refit (2026-12-08, Karl's ruling L1).** On PR #547's run 48199218724 `rest` took 646s, `sast` 597s and `adopt` 588s,
+over the 576s line, and main's push run of PR #548, 48213574343, then put `adopt-b` at 687s. `df753a7f` adds a
+sixteenth leg, `adopt-f` (matrix, roster, `pins_for` arm, `pin_adopt_f`), and moves 26 suites. The cap, the `unit`
+aggregator and the empty zsh list are unchanged.
+
+*What the fit read.* The thirteen most recent `tests` runs, every `unit-shard` job a success and every leg's `Image:`
+line `ubuntu-26.04`: 48213574343, 48208502563, 48200943855, 48199218724, 47786661217, 47784996808, 47782907467,
+47548089602, 47547060074, 47388964401, 47273921262, 47271909915 and 47268965151. Spans as above, from the previous
+suite's PASS or FAIL line to the suite's own. The time outside the suites (each job's seconds from the jobs API less
+its span from `partition verified` to its last PASS or FAIL line) is 24.4s on average over the 195 legs, 15.3s-36.8s,
+and does not shrink with more legs. Three adjustments: `tests/test-bl374-run-limited-wiring.sh` ran its live cases
+on four runs (103.0s-103.4s), skipped them on six (1.0s-1.5s) and was absent from three, and takes 103.4s on those
+nine; `tests/test-bl370-gate-fast-path.sh`, absent from six runs, takes its largest span there; and
+`tests/test-bl322-s2-project-rules.sh` (198.6s-230.9s on five runs, 293.7s-370.7s on the other eight),
+`tests/test-brownfield-wp4-driver.sh` and `tests/test-f015-tamper-pin-allowlist.sh` (with
+`tests/test-bl261-contributor-sast-live.sh`, all four then in `adopt-b`) were fast on the same five runs,
+47548089602, 47547060074, 47388964401, 47271909915 and 47268965151: a fast runner for the whole job. To stay
+conservative the first three suites' spans on those runs take their slower mode's mean; bl261 (17.5s-19.2s there,
+22.5s-27.9s elsewhere) is counted as measured. The 276 suites then sum to 7201s a run on average.
+
+*Fifteen legs cannot hold it.* Perfectly balanced, fifteen legs average 24.4s + 7201/15 = 504s each, above the 490s
+mean target, and about 641s on a job at the observed 1.28 factor (below); sixteen average 474s. The two fifteen-leg
+layouts the search kept had their heaviest leg at a 523s and a 544s mean. Sixteen, fitted by the same search as the
+26.04 refit (simulated annealing over the suites of 12s or more, many seeds, fewest moves), reached every target:
+each leg's mean at or below 490s and its worst input at or below 576s, with `sast` held to 450s
+and 500s (semgrep registry-slow evenings; bl132, bl118, bl200-syntax-canary and bl288 stay on it) and `rest` to 430s
+and 480s (room for the suites that land there). The layout taken has 26 moves, the fewest found.
+
+| leg | job seconds, 13 runs | before: mean | before: worst | after: mean | after: worst |
+|---|---|---|---|---|---|
+| `lint-sweep` | 405-531 | 476 | 536 | 489 | 548 |
+| `lint-scan` | 390-599 | 506 | 599 | 484 | 556 |
+| `sast` | 374-597 | 535 | 611 | 434 | 490 |
+| `slow-misc` | 371-588 | 493 | 592 | 487 | 575 |
+| `adopt` | 391-588 | 488 | 592 | 482 | 570 |
+| `adopt-b` | 394-687 | 575 | 680 | 483 | 518 |
+| `adopt-c` | 414-654 | 507 | 644 | 487 | 571 |
+| `commit-hooks` | 358-580 | 460 | 571 | 481 | 574 |
+| `mcp` | 406-543 | 477 | 547 | 484 | 534 |
+| `mcp-mutants` | 450-563 | 514 | 555 | 477 | 512 |
+| `approval` | 434-569 | 511 | 569 | 489 | 528 |
+| `ledger` | 477-564 | 516 | 563 | 481 | 523 |
+| `adopt-d` | 401-557 | 444 | 561 | 457 | 571 |
+| `adopt-e` | 423-612 | 517 | 608 | 487 | 575 |
+| `adopt-f` | - | - | - | 488 | 562 |
+| `rest` | 445-646 | 547 | 645 | 403 | 468 |
+
+"Mean" is 24.4s plus the suites' mean spans; "worst" is 24.4s plus their spans on the slowest of the thirteen inputs
+for that leg. The moves (each entry carries its mean and range in `tests.yml`, lands last in its leg and leaves a
+`WAS HERE` note): bl322-s2-project-rules `adopt-b`, wp9d-window-rehearsal `lint-scan`, bl256-unearned-receipts
+`slow-misc`, wp12a-assessment `mcp` and bl310-install-buckets-and-consent `adopt-e` -> `adopt-f`;
+bl310-adopt-symlink-write `adopt-c`, bl333-sync-tool-matrix `adopt`, bl322-s5-hardening `mcp-mutants` and
+bl375-cdf-hook-policy `rest` -> `approval`; wp6-collision-archive and bl274-single-authority-attestation `approval` ->
+`adopt-b`; bl374-run-limited-wiring `sast` -> `mcp`; bl337-adopt-currency-stamp and bl239-contributor-hooks `rest`,
+bl235-tool-matrix-probes `adopt-b`, bl361-adopt-framework-pin `sast` and bl318-g5-guardrails-refresh `mcp` ->
+`adopt-c`; bl311-c-scout-runner-ignore-rule `commit-hooks` and bl316-installers `mcp` -> `lint-scan`;
+f015-tamper-pin-allowlist `adopt-b` and
+bl318-g2-resume-adoptee `mcp` -> `commit-hooks`; delta-wp4-close-rubric `lint-scan` -> `sast`; bl320-approval-schema2
+`ledger` -> `adopt`; bl311-d-relayed-escape `rest` -> `slow-misc`; lint-no-live-remote `rest` -> `adopt-d`;
+wp10b-own-scan `rest` -> `lint-sweep`.
+
+*Not a guarantee, measured.* One job runs its suites at 0.72-1.28 times their means (195 jobs; six above 1.2), and at
+1.28 a 489s-mean leg takes about 621s. A layout fitted the same way to eight of these runs (48208502563 to
+47547060074) read at most 572s on them and up to 613s on the other five (`adopt-d`, on 47268965151): the overfit this
+entry has recorded since the first fit, again. Sixteen legs balanced exactly would still read about 602s at 1.28; a
+seventeenth leg would bring that to about 568s. The 720s cap is what holds, and this branch's own `unit-shard` runs
+are the first measurement of the sixteen legs. On five of these runs no `unit-shard` job waited more than 20s to
+start (jobs API, `created_at` to `started_at`); a seventeenth leg adds one more job against the account's limit on
+jobs running at once, which this entry does not measure.
+
+*Location notes, corrected in `fec8fe97`.* `df753a7f` left 22 `WAS HERE` and "is in" notes in `tests.yml` naming
+an array their suite is no longer in: twelve made stale by its own moves and ten already stale at `2061e099` (bl131,
+wp2-scout-sections, wp4-driver, bl322-s3, bl318-g1, bl318-g4g6 twice, wp11-archive-classes twice, bl311-d). Each now
+reads "was in X until D and is in Y", re-derived against the selection script's output for every leg.
+
+*Checked on `df753a7f`.* The job's own selection script, extracted up to `failed=()` and run with `SHARD_TOTAL=16` for
+each leg, prints `partition verified: 88 pinned + 188 rest == 276 canonical` in all sixteen, rc 0; the legs' union is
+the 276 canonical suites, each once, and matches the fitted layout suite for suite. With `SHARD_TOTAL=15`, with
+`adopt-f` dropped from the roster, and with its `pins_for` arm removed, it exits 1 naming the cause. On this Mac:
+`tests/test-bl322-zsh-legs.sh` 15/0, `tests/test-bl344-home-clone-guard.sh` 36/0, `tests/test-lint-runner-label.sh`
+96/0, `tests/test-lint-tests-registered.sh` 24/0, `tests/test-bl322-s5-hardening.sh` 25/0,
+`tests/test-delta-severability.sh` 14/0, `bash scripts/lint-tests-registered.sh` and `bash scripts/lint-bl-markers.sh`
+rc 0.
 
 ## BL-351: adoption writes outside the repository when the adoptee's `.claude` is a symlink to a folder outside it
 
