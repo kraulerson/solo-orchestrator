@@ -94,6 +94,10 @@ SKIPPED=0
 pass()  { echo "  [PASS] $1"; PASSED=$((PASSED + 1)); }
 fail_() { echo "  [FAIL] $1 — $2"; FAILED=$((FAILED + 1)); }
 skip_() { echo "  [SKIP] $1 — $2"; SKIPPED=$((SKIPPED + 1)); }
+# `## BL-374:` a live case with no 4.6.0 source SKIPS locally but FAILS under CI,
+# where the pinned fixture is a hard dependency (`## BL-322:` S5, the helper's X7):
+# a CI leg must not go green with the watchdog untested.
+live_gap_() { if [ -n "${CI:-}" ]; then fail_ "$1" "CI is set and the live cases cannot run: $2"; else skip_ "$1" "$2"; fi; }   # BL-374-LIVE-CI-FAIL
 
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
@@ -784,15 +788,15 @@ if [ -n "$LIVE" ]; then
     [ "$SIG_RC" = running ] && sig_cleanup
   fi
 else
-  echo "=== V1-V4, I1-I4: LIVE cases SKIPPED, NOT PASSED ==="
-  skip_ "V1 live tree kill" "$LIVE_WHY"
-  skip_ "V2 live stdin pass-through" "$LIVE_WHY"
-  skip_ "V3 live run-lints kill" "$LIVE_WHY"
-  skip_ "V4 live aggregator kill" "$LIVE_WHY"
-  skip_ "I1 live aggregator Ctrl-C" "$LIVE_WHY"
-  skip_ "I2 live aggregator wrapper signalled" "$LIVE_WHY"
-  skip_ "I3 live run-lints Ctrl-C" "$LIVE_WHY"
-  skip_ "I4 live run-lints wrapper signalled" "$LIVE_WHY"
+  echo "=== V1-V4, I1-I4: LIVE cases NOT RUN (SKIPPED locally, FAILED under CI) ==="
+  live_gap_ "V1 live tree kill" "$LIVE_WHY"
+  live_gap_ "V2 live stdin pass-through" "$LIVE_WHY"
+  live_gap_ "V3 live run-lints kill" "$LIVE_WHY"
+  live_gap_ "V4 live aggregator kill" "$LIVE_WHY"
+  live_gap_ "I1 live aggregator Ctrl-C" "$LIVE_WHY"
+  live_gap_ "I2 live aggregator wrapper signalled" "$LIVE_WHY"
+  live_gap_ "I3 live run-lints Ctrl-C" "$LIVE_WHY"
+  live_gap_ "I4 live run-lints wrapper signalled" "$LIVE_WHY"
 fi
 
 # ---------------------------------------------------------------
@@ -1148,12 +1152,12 @@ if [ -n "$LIVE" ]; then
     fail_ "MI5" "mutation did not land or the copy could not be built"
   fi
 else
-  skip_ "MI1-MI5 live SIGINT mutants" "$LIVE_WHY"
+  live_gap_ "MI1-MI5 live SIGINT mutants" "$LIVE_WHY"
 fi
 
 echo ""
-if [ "$SKIPPED" -gt 0 ]; then
-  echo "## V1-V4, I1-I4 and MI1-MI5 are SKIPPED, NOT PASSED: $LIVE_WHY"
+if [ -z "$LIVE" ]; then
+  echo "## V1-V4, I1-I4 and MI1-MI5 did NOT RUN (skipped locally, failed under CI): $LIVE_WHY"
 fi
 echo "Results: $PASSED passed, $FAILED failed, $SKIPPED skipped"
 [ "$FAILED" -eq 0 ]

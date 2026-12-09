@@ -4,7 +4,9 @@
 #
 # WHY. Some cases need a REAL clone of the Guardrails:
 # tests/test-bl320-approval-schema2.sh R10 and E1, tests/test-upgrade-cdf-refresh.sh
-# T1, T3, T4 and T5, and tests/test-bl318-g4g6.sh P4, P4m and P4u. Before S5
+# T1, T3, T4 and T5, tests/test-bl318-g4g6.sh P4, P4m and P4u, and (since the
+# pin reached v4.6.0) tests/test-bl374-run-limited-wiring.sh's live cases V1-V4,
+# I1-I4 and MI1-MI5, which read SOIF_TEST_CDF_FIXTURE directly. Before S5
 # they read ~/.claude-dev-framework, which a CI runner had only when an earlier
 # suite on the same leg had run `verify-install.sh --auto-fix` with the runner's
 # real HOME, and so cloned CDF main over the network into it: depth 1, never

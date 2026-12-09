@@ -118,7 +118,7 @@ case_H1() {   # FW [SUITE…]
 
 # ── X: the fixture helper ────────────────────────────────────────────────────
 # mk_upstream DIR — a stand-in CDF with three commits: OLD (4.3.0), then the
-# version this suite pins to (4.4.1, PIN), then a later one. Sets UP_OLD,
+# stand-in's own pin (labelled 4.4.1; independent of the real CDF_FIXTURE_PIN), then a later one. Sets UP_OLD,
 # UP_PIN, UP_NEXT. Serves any commit by id, as GitHub does.
 UP_OLD=""; UP_PIN=""; UP_NEXT=""
 mk_upstream() {
