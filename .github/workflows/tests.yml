@@ -18,8 +18,8 @@
 #                         BL-190: the lane is SHARDED. The list below is
 #                         still one canonical array; a matrix job
 #                         (`unit-shard`) partitions it across parallel
-#                         runners (five at BL-190, fifteen since 2026-10-30 —
-#                         see `pin_adopt_d`), and a zero-work `unit` job aggregates
+#                         runners (five at BL-190, sixteen since 2026-12-08 —
+#                         see `pin_adopt_f`), and a zero-work `unit` job aggregates
 #                         them so the branch-protection check name survives.
 #                         Nothing was demoted to the full lane: the set of
 #                         tests that gate a PR is byte-identical before and
@@ -888,10 +888,10 @@ jobs:
             # wp11-archive-classes WAS HERE from e4e2666 (PR #503, `## BL-322:`
             #    S2's second placement, after the cap cancelled `adopt` at 722s on
             #    run 37676814405). It went back to `pin_adopt` on 2026-10-07,
-            #    when the tenth leg took two suites out of `adopt`. See the
-            #    `pin_adopt_b` note.
+            #    when the tenth leg took two suites out of `adopt` (see the
+            #    `pin_adopt_b` note), and is in `pin_adopt_d` since 2026-10-30.
             # wp4-driver WAS HERE until 2026-10-30 (BL-350, the 26.04 refit) and is in `pin_adopt_b`.
-            # bl311-d-relayed-escape WAS HERE during the 26.04 refit and is back in `rest` (2026-10-30): on PR #530's run 41133149117, the first all-26.04 run of fifteen legs, `lint-sweep` took 581s (over BL-350's 576s line) with it at 50.7s; `rest` took 467s.
+            # bl311-d-relayed-escape WAS HERE during the 26.04 refit, was back in `rest` from 2026-10-30 until 2026-12-08 and is in `pin_slow_misc`: on PR #530's run 41133149117, the first all-26.04 run of fifteen legs, `lint-sweep` took 581s (over BL-350's 576s line) with it at 50.7s; `rest` took 467s.
             tests/test-bl318-g1-test-command.sh                         # 78.5s, 77.9s and 75.5s on the three 26.04 runs, 45.5s-77.3s on the twelve 24.04 runs of the `adopt-d` note — from `adopt`
             tests/test-brownfield-wp2-scout-sections.sh                 # 125.0s, 110.1s and 132.0s on the three 26.04 runs, 78.4s-112.3s on the twelve 24.04 runs of the `adopt-d` note — from `adopt-c`
             tests/test-brownfield-wp7b-commit-hook.sh                   # 128.7s, 110.6s and 107.5s on the three 26.04 runs, 89.8s-129.4s on the twelve 24.04 runs of the `adopt-d` note — from `commit-hooks`
@@ -916,7 +916,7 @@ jobs:
             #    measures 468s/720s (65%) and would have gone to ~80%, whereas
             #    lint-scan measures 97s TOTAL — the three figures above it
             #    pre-date BL-191 and overstate it by roughly 3x.
-            # wp2-scout-sections WAS HERE until 2026-10-19 (BL-350) and is in `pin_adopt_c`.
+            # wp2-scout-sections WAS HERE until 2026-10-19 (BL-350), was in `pin_adopt_c` until 2026-10-30 and is in `pin_lint_sweep`.
             # ── Pinned 2026-08-17 with BL-235. Landed here on the same
             #    reasoning as the line above: this leg measured 97s TOTAL at its
             #    last real measurement (~206s if the three stale pre-BL-191
@@ -947,7 +947,7 @@ jobs:
             #    it, and that `rest` came down to 61%. Both were the point.
             #    NOTE FOR THE NEXT RE-PIN: `slow-misc` at 79% is now the closest
             #    to the cap, not `rest`.
-            # bl235-tool-matrix-probes WAS HERE until 2026-10-19 (BL-350) and is in `pin_adopt_b`.
+            # bl235-tool-matrix-probes WAS HERE until 2026-10-19 (BL-350), was in `pin_adopt_b` until 2026-12-08 and is in `pin_adopt_c`.
             # ── Re-pinned 2026-09-02, and this is the case the note in
             #    `pin_lint_sweep` said could not arise (that note is in
             #    `pin_lint_sweep`, not `pin_slow_misc` — this line named the
@@ -1013,10 +1013,10 @@ jobs:
             #    527s to 699s of the 720s cap — 21s of slack, the same
             #    "approaching" state the move was meant to cure. See its note
             #    in `pin_lint_sweep`.
-            # bl318-g4g6 WAS HERE for one PR (#503) and is now unpinned, in
-            #    `rest`: on run 37676814405 the cap cancelled this leg at 717s,
-            #    606s of tests (g4g6 85s) behind a 110s setup, 89s of it the zsh
-            #    install step.
+            # bl318-g4g6 WAS HERE for one PR (#503), was unpinned, in `rest`,
+            #    until 2026-10-16 and is in `pin_approval`: on run 37676814405 the
+            #    cap cancelled this leg at 717s, 606s of tests (g4g6 85s) behind a
+            #    110s setup, 89s of it the zsh install step.
             # ── Two from `adopt-b`, 2026-10-08 (`## BL-322:` S5 review round
             #    3). On PR #506's run 37783982881 `adopt-b` took 523s and this
             #    leg 481s (job start to end). That run's bl322-s2 took 102.4s
@@ -1025,13 +1025,13 @@ jobs:
             #    (83%) without, and this leg to ~547s (76%). Projections from
             #    one run, not measurements: re-measure on this PR's run.
             tests/test-bl322-s1-audit-loop.sh            #  33.8s on PR #506 (adopt-b) — from `adopt-b`
-            # f015-tamper-pin-allowlist WAS HERE until 2026-10-19 (BL-350, refit) and is in `pin_adopt_b`.
+            # f015-tamper-pin-allowlist WAS HERE until 2026-10-19 (BL-350, refit), was in `pin_adopt_b` until 2026-12-08 and is in `pin_commit_hooks`.
             tests/test-bl277-adopted-detector-on.sh                     # 114.6s, 111.3s, 138.7s and 159.9s on the four runs of the `adopt-c` note — from `rest`
             # `## BL-333:` (R-BL333-14, 2026-10-26) — its cases and its mutation proofs
             # are two files (`# BL-333-MUTANTS-SPLIT`), a light leg each: unpinned in
             # `rest` the pair would take that leg (566s on main run 39629060444) past
             # BL-350's 576s line. This leg ran 461s on that run, the lightest of the
-            # twelve; the cases are in `pin_adopt`.
+            # twelve; the cases were in `pin_adopt` until 2026-12-08 and are in `pin_approval`.
             tests/test-bl333-sync-tool-matrix-mutants.sh               # new — 80s local (Mac): 55 mutants, each a framework mirror and a sync
             # wp9d-window-rehearsal WAS HERE until 2026-12-08 (BL-350, the sixteen-leg refit) and is in `pin_adopt_f`.
             tests/test-bl311-c-scout-runner-ignore-rule.sh              # 43.9s mean, 35.9s-54.2s on the thirteen runs of the `adopt-f` note — from `commit-hooks`
@@ -1039,7 +1039,7 @@ jobs:
           )
           pin_sast=(
             tests/test-bl132-sast-index-scan.sh        #  77s on main, 213s on PR #278 — pinned at the worst case
-            # bl131-domsink-rules WAS HERE until 2026-10-19 (BL-350, refit) and is in `pin_mcp`.
+            # bl131-domsink-rules WAS HERE until 2026-10-19 (BL-350, refit), was in `pin_mcp` until 2026-10-30 and is in `pin_adopt_e`.
             tests/test-bl118-sast-dom-xss.sh           #  13s
             tests/test-bl200-syntax-canary.sh          # THE canary (fast): keeps the exact-spelling pin beside the sast toolchain
             # bl374-run-limited-wiring WAS HERE until 2026-12-08 (BL-350, the sixteen-leg refit) and is in `pin_mcp`.
@@ -1062,11 +1062,12 @@ jobs:
           )
           pin_slow_misc=(
             # wp9d-driver-edges WAS HERE until 2026-10-19 (BL-350, refit), was in `pin_sast` until 2026-10-30 and is in `pin_mcp_mutants`.
-            # wp9d-window-rehearsal WAS HERE until 2026-10-30 (BL-350, the 26.04 refit) and is in `pin_lint_scan`.
+            # wp9d-window-rehearsal WAS HERE until 2026-10-30 (BL-350, the 26.04 refit), was in `pin_lint_scan` until 2026-12-08 and is in `pin_adopt_f`.
             # wp11-archive-classes WAS HERE and moved out on 2026-10-07 (to
             #    `pin_adopt`, then to `pin_lint_sweep`, and back to `pin_adopt`
-            #    with the tenth leg): this leg's job ran 652s and 630s of 720s on
-            #    PR #502's run and the main run after it.
+            #    with the tenth leg; in `pin_adopt_d` since 2026-10-30): this leg's
+            #    job ran 652s and 630s of 720s on PR #502's run and the main run
+            #    after it.
             # upgrade-sync-framework WAS HERE until 2026-10-19 (BL-350) and is in `pin_adopt_c`.
             tests/test-plan-staging.sh                 #  34s
             # ── Re-pinned 2026-08-09, measured from runs 31332638444 (main @
@@ -1110,7 +1111,7 @@ jobs:
             #    the larger would have left the complement at 87% and bought one
             #    work package of headroom.
             # wp5b-test-debt WAS HERE until 2026-10-30 (BL-350, the 26.04 refit) and is in `pin_adopt_c`.
-            # wp6-collision-archive WAS HERE until 2026-10-30 (BL-350: this leg ran 701s and 712s of 720s) and is in `pin_approval`.
+            # wp6-collision-archive WAS HERE until 2026-10-30 (BL-350: this leg ran 701s and 712s of 720s), was in `pin_approval` until 2026-12-08 and is in `pin_adopt_b`.
             # bl276-stdin-hang WAS HERE until 2026-10-19 (BL-350) and is in `pin_approval`.
             tests/test-bl233-wpb-accumulation.sh         # 43s on PR #412 — moved WITH bl276 so the complement lands near 85% of the cap, not 99%: run 35028774242 hit 748s against 720s with 0 failures
             # Three from `rest` with the tenth leg, 2026-10-07 (the `pin_adopt_b` note):
@@ -1137,14 +1138,15 @@ jobs:
           # the cap.
           pin_adopt=(
             tests/test-brownfield-wp9b-preflight-approval.sh  # 257s on PR #444 — moved from lint-scan
-            # wp4-driver WAS HERE (from lint-sweep, 2026-09-24), went to `pin_adopt_b` on 2026-10-07 and is in
-            #    `pin_lint_sweep` since 2026-10-19 (BL-350).
+            # wp4-driver WAS HERE (from lint-sweep, 2026-09-24), went to `pin_adopt_b` on 2026-10-07, was in
+            #    `pin_lint_sweep` from 2026-10-19 (BL-350) until 2026-10-30 and is in `pin_adopt_b`.
             # dispositions-template WAS HERE until 2026-10-19 (BL-350, refit) and is in `pin_slow_misc`.
             tests/test-bl253-adoption-state-parity.sh         #  36s on PR #444 — from rest
             tests/test-brownfield-wp12b-framework-docs.sh     #  20s on PR #444 — from rest
-            # wp12a-assessment WAS HERE until 2026-10-30 (BL-350, the 26.04 refit) and is in `pin_mcp`.
-            # bl322-s3-ignore-preflight WAS HERE for one PR (#504) and is in
-            # `pin_adopt_b` since 2026-10-07: on main run 37714043379 the cap
+            # wp12a-assessment WAS HERE until 2026-10-30 (BL-350, the 26.04 refit), was in `pin_mcp` until 2026-12-08 and is in `pin_adopt_f`.
+            # bl322-s3-ignore-preflight WAS HERE for one PR (#504), was in
+            # `pin_adopt_b` from 2026-10-07 until 2026-10-30 and is in
+            # `pin_adopt_d`: on main run 37714043379 the cap
             # cancelled this leg at 767s, inside that suite at 46 of its 47 cases.
             # wp11-archive-classes was here for one PR (#503): on run 37676814405
             # the cap cancelled this leg at 722s with every suite finished, 605s
@@ -1220,7 +1222,7 @@ jobs:
             # bl322-s2-project-rules WAS HERE until 2026-12-08 (BL-350, the sixteen-leg refit) and is in `pin_adopt_f`.
             # bl322-s1-audit-loop and f015 WERE HERE until S5 review round 3 and
             #    went to `pin_lint_scan`; bl322-s1-audit-loop is still there (its note says
-            #    why) and f015 is back here since 2026-10-19 (BL-350).
+            #    why) and f015 was back here from 2026-10-19 (BL-350) until 2026-12-08 and is in `pin_commit_hooks`.
             # bl235-tool-matrix-probes WAS HERE until 2026-12-08 (BL-350, the sixteen-leg refit) and is in `pin_adopt_c`.
             # f015-tamper-pin-allowlist WAS HERE until 2026-12-08 (BL-350, the sixteen-leg refit) and is in `pin_commit_hooks`.
             tests/test-brownfield-wp4-driver.sh                         # 124.9s, 123.5s and 127.0s on the three 26.04 runs, 83.5s-140.9s on the twelve 24.04 runs of the `adopt-d` note — from `lint-sweep`
@@ -1247,12 +1249,12 @@ jobs:
             tests/test-bl296-adopt-guardrails.sh       # 79s and 77s on those two runs — real adoptions through the Guardrails installer
             # bl318-g4g6 WAS HERE and moved out on 2026-10-07: this leg's job ran
             #    652s on PR #502's run 37651729332 and 699s on the main run after
-            #    it, 37653263402 (91% and 97% of 720s). It is unpinned now, in
-            #    `rest` (job 581s, 428s and 481s on those runs and PR #503's
+            #    it, 37653263402 (91% and 97% of 720s). It was unpinned, in `rest`,
+            #    until 2026-10-16 and is in `pin_approval` (`rest` job 581s, 428s and 481s on those runs and PR #503's
             #    37676814405; near 672s, 519s and 566s with its 89s, 91s and 85s).
             # bl311-c-scout-runner-ignore-rule WAS HERE until 2026-12-08 (BL-350, the sixteen-leg refit) and is in `pin_lint_scan`.
             tests/test-brownfield-wp9-act-boundaries.sh                       # 73.8s and 69.4s on runs 39354376715 and 39355429113 (after the twelve-leg refit), where `lint-sweep` ran 650s and 628s — from `lint-sweep` (BL-350 follow-up)
-            tests/test-f015-tamper-pin-allowlist.sh                     # 39.0s mean of its eight spans over 30s (37.2s-47.2s); 23.3s-29.3s on the other five, cause not isolated — from `adopt-b`
+            tests/test-f015-tamper-pin-allowlist.sh                     # 39.0s mean of its eight spans over 30s (37.2s-47.2s); 23.3s-29.3s on five runs with a fast `adopt-b` runner (the `adopt-f` note) — from `adopt-b`
             tests/test-bl318-g2-resume-adoptee.sh                       # 26.0s mean, 20.2s-33.1s on the thirteen runs of the `adopt-f` note — from `mcp`
           )
           # ── `mcp` and `mcp-mutants` — the BL-311 group A suite, in two files
@@ -1282,26 +1284,27 @@ jobs:
           pin_mcp=(                                       # 314s on PR #490's run, of 720s
             tests/test-bl311-adopt-mcp.sh                 # ~230s local — the 57 cases, no mutant
             tests/test-bl311-b-adopt-guardrails-track.sh  # 42s local, measured — one real adoption, four cases halted at the intake, 12 direct writer calls
-            # bl311-c-scout-runner-ignore-rule WAS HERE until 2026-10-19 (BL-350) and is in `pin_commit_hooks`.
+            # bl311-c-scout-runner-ignore-rule WAS HERE until 2026-10-19 (BL-350), was in `pin_commit_hooks` until 2026-12-08 and is in `pin_lint_scan`.
             # bl316-installers WAS HERE until 2026-12-08 (BL-350, the sixteen-leg refit) and is in `pin_lint_scan`.
-            # bl318-g1-test-command WAS HERE until 2026-10-19 (BL-350, refit) and is in `pin_adopt`.
+            # bl318-g1-test-command WAS HERE until 2026-10-19 (BL-350, refit), was in `pin_adopt` until 2026-10-30 and is in `pin_lint_sweep`.
             # bl318-g5-guardrails-refresh WAS HERE until 2026-12-08 (BL-350, the sixteen-leg refit) and is in `pin_adopt_c`.
             # bl318-g2-resume-adoptee WAS HERE until 2026-12-08 (BL-350, the sixteen-leg refit) and is in `pin_commit_hooks`.
-            # bl322-s2-project-rules WAS HERE from PR #503 and is in `pin_adopt_b`
-            #    since 2026-10-07: it measured 102.8s, 113.2s and 76.6s on the
+            # bl322-s2-project-rules WAS HERE from PR #503, was in `pin_adopt_b`
+            #    from 2026-10-07 until 2026-12-08 and is in `pin_adopt_f`: it measured 102.8s, 113.2s and 76.6s on the
             #    three runs in that note, not the ~70s it was pinned on, and this
             #    leg's job ran 603s and 638s on the first two.
             tests/test-delta-db-ledger-close.sh             # 29.8s at its slowest of three runs — from `rest` with the tenth leg (the `pin_adopt_b` note)
             tests/test-bl200-syntax-detector.sh                               # 32.6s, 32.8s, 37.0s and 34.7s on the four runs of the `adopt-c` note — from `mcp-mutants`
             # bl131-domsink-rules WAS HERE from 2026-10-19 until 2026-10-30 (BL-350, the 26.04 refit) and is in `pin_adopt_e`; semgrep is on every leg.
             # wp12a-assessment WAS HERE until 2026-12-08 (BL-350, the sixteen-leg refit) and is in `pin_adopt_f`.
-            tests/test-bl374-run-limited-wiring.sh                      # 103.0s-103.4s on the three runs since its live cases (1.0s-1.5s on the seven before, when they skipped) — from `sast`
+            tests/test-bl374-run-limited-wiring.sh                      # 103.0s-103.4s on the four runs with its live cases (1.0s-1.5s on six before, when they skipped; absent from three) — from `sast`
           )
           pin_mcp_mutants=(                               # 400s on PR #490's run, 355s on PR #494's, of 720s
             tests/test-bl311-adopt-mcp-mutants.sh         # ~318s local — the 71 mutation proofs
             # bl312-tldr-mode WAS HERE until 2026-10-30 (BL-350, the 26.04 refit) and is in `pin_adopt_e`.
             # bl311-d-relayed-escape WAS HERE until 2026-10-19 (BL-350: `rest` took it and
-            #    cost it 600s-703s) and is in `pin_lint_sweep`.
+            #    cost it 600s-703s), was in `pin_lint_sweep` until 2026-10-30, in `rest` until 2026-12-08, and
+            #    is in `pin_slow_misc`.
             tests/test-bl318-g3-ci-template.sh            # 35s local, measured after review round 1 — two real adoptions and two under mutants, 24 cases and 36 mutants; here, not in `rest` (job 638s of 720s on PR #498) or `mcp` (job 521s on main run 37400574352); this leg's job ran 457s on PR #498
             # bl200-syntax-detector WAS HERE until 2026-10-19 (BL-350) and is in `pin_mcp`.
             # bl322-s5-hardening WAS HERE until 2026-12-08 (BL-350, the sixteen-leg refit) and is in `pin_approval`.
@@ -1321,14 +1324,14 @@ jobs:
           pin_approval=(
             # bl274-single-authority-attestation WAS HERE until 2026-12-08 (BL-350, the sixteen-leg refit) and is in `pin_adopt_b`.
             tests/test-bl318-g4g6.sh                          #  81.3s — from `rest`
-            # bl320-approval-schema2 WAS HERE until 2026-10-30 (BL-350, the 26.04 refit) and is in `pin_ledger`.
+            # bl320-approval-schema2 WAS HERE until 2026-10-30 (BL-350, the 26.04 refit), was in `pin_ledger` until 2026-12-08 and is in `pin_adopt`.
             # bl314-tool-usage-concurrent WAS HERE until 2026-10-29 (BL-358) and is in `pin_ledger`.
             # BL-310 row 4 (2026-10-18): 124s and 134s local, 57s in ubuntu:24.04 (bash 5.2,
             # aarch64) after the review round — 17 real adoptions and a re-add, 17 more
             # adoptions and a re-add under mutants. Here, the steadiest light leg: 487s and
             # 486s on main runs 39158120322 and 39075330841 (commit-hooks 378s and 522s;
             # adopt 500s and 647s).
-            # bl310-adopt-symlink-write WAS HERE until 2026-10-19 (BL-350) and is in `pin_adopt_c`.
+            # bl310-adopt-symlink-write WAS HERE until 2026-10-19 (BL-350), was in `pin_adopt_c` until 2026-12-08 and is in `pin_approval`.
             tests/test-bl276-stdin-hang.sh                                    # 51.8s, 52.6s, 51.8s and 47.2s on the four runs of the `adopt-c` note — from `slow-misc`
             tests/test-lint-raw-read-prompt.sh                                # 65.7s and 61.7s on runs 39354376715 and 39355429113 (after the twelve-leg refit), where `lint-sweep` ran 650s and 628s — from `lint-sweep` (BL-350 follow-up)
             # From `slow-misc`, 2026-10-30 (`## BL-350:`): that leg ran 701s and 712s of 720s on runs 40943025582 and
@@ -1426,11 +1429,14 @@ jobs:
           # 47548089602, 47547060074, 47388964401, 47273921262, 47271909915, 47268965151.
           # A suite's span runs from the previous suite's PASS or FAIL line to its own; a leg
           # is 24.4s outside its suites (the mean of the 195 legs, 15.3s-36.8s) plus their
-          # spans. bl374 takes its live-case span on the runs before its live cases ran;
-          # bl322-s2, wp4-driver and f015 read bimodal (cause not isolated) and take their
-          # high mode. The suites sum to 7201s a run on average: 504s a leg balanced over
-          # fifteen, 474s over sixteen. The same search over fifteen legs left some leg at
-          # 599s or more on some input. Sixteen, with 26 moves, put every leg's mean at or
+          # spans. bl374 takes its live-case span on the six runs that skipped those cases
+          # and the three it was absent from. bl322-s2, wp4-driver and f015 (and bl261,
+          # all four then in `adopt-b`) were fast on the same five runs, 47548089602,
+          # 47547060074, 47388964401, 47271909915 and 47268965151: a fast runner for the
+          # whole job, so those runs count them at their slower mode, to stay conservative.
+          # The suites sum to 7201s a run on average, so fifteen legs average 504s each even
+          # perfectly balanced, above the 490s mean target, and ~641s on a job at the
+          # 1.28 factor below. Sixteen, with 26 moves, put every leg's mean at or
           # below 489s and its worst input at or below 575s; `sast` 434s mean and 490s worst
           # (semgrep headroom), `rest` 403s and 468s (room for new suites).
           # NOT A GUARANTEE. One job runs its suites at 0.72-1.28 times their means (195
@@ -1439,7 +1445,7 @@ jobs:
           # up to 613s on the other five. The 720s cap is what holds. Each moved entry
           # carries its mean and range over the thirteen runs and lands last in its leg.
           pin_adopt_f=(
-            tests/test-bl322-s2-project-rules.sh                        # 308.7s mean of its eight spans over 250s (293.7s-370.7s); 198.6s-230.9s on the other five, cause not isolated — from `adopt-b`
+            tests/test-bl322-s2-project-rules.sh                        # 308.7s mean of its eight spans over 250s (293.7s-370.7s); 198.6s-230.9s on five runs with a fast `adopt-b` runner (the `adopt-f` note) — from `adopt-b`
             tests/test-brownfield-wp9d-window-rehearsal.sh              # 47.4s mean, 35.5s-55.6s on the thirteen runs of the `adopt-f` note — from `lint-scan`
             tests/test-bl256-unearned-receipts.sh                       # 45.4s mean, 30.8s-52.2s on the thirteen runs of the `adopt-f` note — from `slow-misc`
             tests/test-brownfield-wp12a-assessment.sh                   # 31.3s mean, 24.1s-39.0s on the thirteen runs of the `adopt-f` note — from `mcp`
