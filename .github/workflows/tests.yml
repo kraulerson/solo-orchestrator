@@ -1124,6 +1124,7 @@ jobs:
             tests/test-bl322-zsh-legs.sh                                # 19.0s, 22.8s and 13.0s on the three 26.04 runs, 12.7s-24.6s on the twelve 24.04 runs of the `adopt-d` note — from `rest`
             tests/test-brownfield-wp1-scout.sh                          # 56.9s, 67.8s and 46.0s on the three 26.04 runs, 40.1s-61.7s on the twelve 24.04 runs of the `adopt-d` note — from `rest`
             tests/test-bl311-d-relayed-escape.sh                        # 39.1s mean, 29.1s-50.2s on the thirteen runs of the `adopt-f` note — from `rest`
+            tests/test-brownfield-wp11-archive-classes.sh               # 52.9s on both runs after the sixteen-leg refit (48231116947, 48236143271) — from `adopt-d` (2026-12-09), where it kept that leg at 581-582s; slow-misc ran 367s
           )
           # ── `adopt` — the brownfield adoption suites (2026-09-24) ─────────
           # PR #444 measured four legs within 140s of the 720s cap: lint-scan
@@ -1410,7 +1411,9 @@ jobs:
           pin_adopt_d=(
             tests/test-bl322-s3-ignore-preflight.sh                     # 266.2s, 213.5s and 259.7s on the three 26.04 runs, 176.0s-254.1s on the twelve 24.04 runs of the `adopt-d` note — from `adopt-b`
             tests/test-delta-wp5-hotfix-retro.sh                        # 204.3s, 200.4s and 205.0s on the three 26.04 runs, 136.2s-231.5s on the twelve 24.04 runs of the `adopt-d` note — from `lint-sweep`
-            tests/test-brownfield-wp11-archive-classes.sh               # 50.2s, 49.3s and 48.4s on the three 26.04 runs, 30.0s-50.6s on the twelve 24.04 runs of the `adopt-d` note — from `adopt`
+            # brownfield-wp11-archive-classes was in `pin_adopt_d` until 2026-12-09 and is in `pin_slow_misc`:
+            # after the sixteen-leg refit this leg ran 581s and 582s (runs 48231116947, 48236143271; suites
+            # 558.9s and 557.7s, bl322-s3 at 282s both times) — 6s over the 576s line on two consecutive runs.
             tests/test-lint-no-live-remote.sh                           # 13.6s mean, 10.0s-17.0s on the thirteen runs of the `adopt-f` note — from `rest`
           )
           pin_adopt_e=(
