@@ -1086,12 +1086,59 @@ t_adoptee_kept_file_is_notice_not_add() {   # killing test: # BL-365-EXISTING-NO
     || { ok=0; echo "    the kept file is STILL offered as an add (item add:$g)"; }
   grep -qE "^- \[ \] .*$g" "$up" && { ok=0; echo "    UPDATE-PLAN.md carries a selection line for $g"; }
   grep -qE "^- \(kept\) .*$g" "$up" || { ok=0; echo "    no (kept) notice names $g"; }
+  grep -qE "^- \(kept\) .*yours is kept.*$g" "$up" || { ok=0; echo "    a DIFFERING file's notice does not say 'yours is kept'"; }
   cmp -s "$b/guide.before" "$PROJ/$g" || { ok=0; echo "    the project's own file changed"; }
   # control: genuinely absent shipped file is still an add
   [ "$(jq -r '.items[] | select(.id=="add:templates/generated/adr.tmpl") | .verb' "$m")" = "add" ] \
     || { ok=0; echo "    control: the absent shipped file adr.tmpl is no longer an add"; }
   [ "$ok" = 1 ] && pass "an adoptee's kept file (on disk, not in files{}) is a (kept) notice and never an add, left byte-identical; a genuinely absent shipped file is still an add" \
     || fail_ "adoptee kept file" "see above"
+  rm -rf "$b"
+}
+
+t_untracked_identical_file_is_notice_not_add() {   # killing test: # BL-365-EXISTING-NOT-ADD (wording branch)
+  # An ordinary --sync-framework writes a newly shipped framework file without recording it in
+  # files{}, so the on-disk file is the framework's OWN copy. "yours is kept" would be false;
+  # the notice must say the project already holds the framework's current copy.
+  local b; b="$(mktemp -d)"; mk_fixture "$b" real
+  local a="templates/generated/adr.tmpl" ok=1
+  cp "$FW/$a" "$PROJ/$a"
+  local run rc=0
+  run="$(soif_plan_run "$PROJ" "$FW" "$FW/init.sh" "$b/nocdf" 2>"$b/err")" || rc=$?
+  if [ "$rc" != 0 ] || [ -z "$run" ]; then
+    fail_ "an untracked file identical to the framework's is a notice" "plan run FAILED (rc=$rc): $(head -4 "$b/err" | tr '\n' ' ')"
+    rm -rf "$b"; return
+  fi
+  local m="$run/manifest.json" up="$run/UPDATE-PLAN.md"
+  [ "$(jq -r --arg i "add:$a" '[.items[] | select(.id==$i)] | length' "$m")" = "0" ] \
+    || { ok=0; echo "    the identical file is STILL offered as an add (item add:$a)"; }
+  grep -qE "^- \(kept\) the project already holds the framework's current copy of $a, untracked" "$up" \
+    || { ok=0; echo "    no (kept) notice says the project already holds the framework's current copy of $a"; }
+  grep -qE "^- \(kept\) .*yours is kept.*$a" "$up" && { ok=0; echo "    an IDENTICAL file is still called 'yours'"; }
+  [ "$ok" = 1 ] && pass "an untracked file byte-identical to the framework's copy is a (kept) notice saying the project already holds it — not 'yours is kept', not an add" \
+    || fail_ "untracked identical file" "see above"
+  rm -rf "$b"
+}
+
+t_dangling_symlink_is_notice_not_add() {   # killing test: # BL-365-EXISTING-NOT-ADD (the -L half)
+  # `-e` is false for a dangling symlink, so without the `-L` half the add is staged over it.
+  # adr.tmpl is the control's absent file in the other case, hence a case of its own.
+  local b; b="$(mktemp -d)"; mk_fixture "$b" real
+  local a="templates/generated/adr.tmpl" ok=1
+  ln -s "$PROJ/nowhere" "$PROJ/$a"
+  [ -L "$PROJ/$a" ] && [ ! -e "$PROJ/$a" ] || { fail_ "dangling symlink" "fixture: not a dangling symlink"; rm -rf "$b"; return; }
+  local run rc=0
+  run="$(soif_plan_run "$PROJ" "$FW" "$FW/init.sh" "$b/nocdf" 2>"$b/err")" || rc=$?
+  if [ "$rc" != 0 ] || [ -z "$run" ]; then
+    fail_ "a dangling symlink is a notice, never an add" "plan run FAILED (rc=$rc): $(head -4 "$b/err" | tr '\n' ' ')"
+    rm -rf "$b"; return
+  fi
+  local m="$run/manifest.json" up="$run/UPDATE-PLAN.md"
+  [ "$(jq -r --arg i "add:$a" '[.items[] | select(.id==$i)] | length' "$m")" = "0" ] \
+    || { ok=0; echo "    an add is staged over the dangling symlink (item add:$a)"; }
+  grep -qE "^- \(kept\) .*$a" "$up" || { ok=0; echo "    no (kept) notice names $a"; }
+  [ -L "$PROJ/$a" ] || { ok=0; echo "    the symlink was changed"; }
+  [ "$ok" = 1 ] && pass "a dangling symlink at a shipped path is a (kept) notice and never an add" || fail_ "dangling symlink" "see above"
   rm -rf "$b"
 }
 
@@ -1105,6 +1152,7 @@ t_i11_consent_scope_simultaneous_drift t_i11_payload_cross_product \
 t_i11_empty_payload_hard_error t_payload_predicate_strictness \
 t_retire_tier_derived_from_path t_missing_tracked_file_restored \
 t_abort_leaves_no_trace t_adoptee_kept_file_is_notice_not_add \
+t_untracked_identical_file_is_notice_not_add t_dangling_symlink_is_notice_not_add \
 t_plan_dispatch_creates_run_folder t_plan_blocked_under_sentinel"
 
 echo "== tests/test-plan-staging.sh (LIB_ROOT=$LIB_ROOT) =="
