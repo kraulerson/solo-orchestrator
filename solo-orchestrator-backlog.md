@@ -29628,32 +29628,43 @@ a mutation proof per decision line on this host — on CI the four SIGINT lines'
 `fix/bl370-gate-fast-path`, item 1 of `## BL-369:`'s plan, which reserves BL-370 for it; no `## BL-370:` entry exists
 yet (residual 7).
 
-**Residuals (2026-12-05).** (1) [Resolved 2026-12-08 on branch `fix/bl374-ci-pin-460` (`8db2317c`, `ea35f9ba`), Karl's ruling C1: the pin is now CDF
-v4.6.0 (`d4e6f391`); in the CI shape on this Mac (bash 3.2) the suite runs 64/0/0, and under CI a missing or pre-4.6.0
-source now FAILS its nine live rows (`# BL-374-LIVE-CI-FAIL`) instead of skipping them; the suite moved to `pin_sast`.
-The first Linux run of the live cases is that branch's PR CI — unverified until then.] CI runs the live cases as skips: `CDF_FIXTURE_PIN` in
-`tests/test-helpers/cdf-fixture.sh` is CDF 4.4.1 (`4180f22b`), below the 4.6.0 floor, so V1–V4 (live kills), I1–I4
-(Ctrl-C) and MI1–MI5 (the mutation proofs of the four SIGINT lines, one skip row) SKIP BY NAME on the runner (51 passed,
-0 failed, 9 skipped) and run only on a host with a 4.6.0 clone — on CI the Ctrl-C fix is pinned by nothing. Karl's call:
-(A) move the pin to a 4.6.0 commit in its own change — six other suites read it (bl277, bl318-g4g6, bl320, bl322-s5,
-bl323, upgrade-cdf-refresh: `grep -rl cdf-fixture.sh tests/` returns eight, less the helper itself and bl374, whose only
-hit is a message string) and must be re-run — or (B) leave it; repo doctrine says real-clone cases fail, not skip, on
-CI, which favours A. (2) Generated and adopted projects: `templates/generated/gitignore-base.tmpl` has no
-`.claude/watchdog.jsonl` line and Guardrails 4.6.0 writes no .gitignore of its own, so an adoptee's first kill leaves an
-untracked ledger; small follow-up — the template line plus a `# BL-174-GITIGNORE-BACKFILL` sibling in
-`scripts/upgrade-project.sh`. (3) `scripts/run-lints.sh` discards each lint's stderr, so unlike the aggregator it cannot
-tell a lint's own exit 124 from the watchdog's and names every 124 a kill; lints exit 0, 1 or 2 today (the comment above
-`# BL-374-LINTS-OUTCOME` says so), so a lint that began exiting 124 would be mis-labelled, not hidden. (4) The agent
-shell is a non-interactive zsh: `cdf_run_limited` cannot run there (`set -m` cannot be enabled), so every brief and the
-CLAUDE.md bullet spell it as `/bin/bash -c '…'`; nothing enforces that spelling. (5) Reviewer's nits, unfixed: the
-aggregator has no EXIT trap (pre-existing); neither runner creates the ledger's `.claude/` directory (this repo has one;
-the Guardrails drop the row with a stderr line when it is missing); fd 9 is inherited by children (harmless). (6) Found
-by the watchdog, not caused by it: `tests/test-bl276-stdin-hang.sh`'s cleanup expands `$MUTANTS` unquoted, so on a
-checkout path with a space it leaves `tests/.bl276-mutant-*` copies behind, and its run leaves a straggler the watchdog
-ends as `reason=stragglers`; to file as its own entry. (7) Direction (5): `fix/bl370-gate-fast-path` (`d95bd8fb`, 30
-commits behind main) gets its re-review only under this wiring — its first review is the run that panicked the host. The
-branch is item 1 of `## BL-369:`'s plan, which reserves BL-370 for it; no `## BL-370:` entry exists yet, so that entry —
-BL-369 item 1 until it is written — owns the re-review, not this one.
+**Residuals (2026-12-05).** (1) [Resolved 2026-12-08 on branch `fix/bl374-ci-pin-460` (`8db2317c`, `ea35f9ba`), Karl's
+ruling C1: the pin is now CDF v4.6.0 (`d4e6f391`); in the CI shape on this Mac (bash 3.2) the suite runs 64/0/0, and
+under CI a missing or pre-4.6.0 source now FAILS its nine live rows (`# BL-374-LIVE-CI-FAIL`) instead of skipping them;
+the suite moved to `pin_sast`. The first Linux run of the live cases is that branch's PR CI — unverified until then.] CI
+runs the live cases as skips: `CDF_FIXTURE_PIN` in `tests/test-helpers/cdf-fixture.sh` is CDF 4.4.1 (`4180f22b`), below
+the 4.6.0 floor, so V1–V4 (live kills), I1–I4 (Ctrl-C) and MI1–MI5 (the mutation proofs of the four SIGINT lines, one
+skip row) SKIP BY NAME on the runner (51 passed, 0 failed, 9 skipped) and run only on a host with a 4.6.0 clone — on CI
+the Ctrl-C fix is pinned by nothing. Karl's call: (A) move the pin to a 4.6.0 commit in its own change — six other
+suites read it (bl277, bl318-g4g6, bl320, bl322-s5, bl323, upgrade-cdf-refresh: `grep -rl cdf-fixture.sh tests/` returns
+eight, less the helper itself and bl374, whose only hit is a message string) and must be re-run — or (B) leave it; repo
+doctrine says real-clone cases fail, not skip, on CI, which favours A. (2) [Resolved 2026-12-09 on branch
+`fix/bl374-watchdog-gitignore` (`1522af2e`), Karl's ruling G1: `.claude/watchdog.jsonl` is in the template
+(`# BL-374-LEDGER-IGNORE`), the upgrade backfill (`# BL-374-GITIGNORE-BACKFILL`) and adoption's `.claude/.gitignore`
+rules and kept-theirs note (`# BL-374-ADOPT-IGNORE-WATCHDOG`), each mutation-proven.] Generated and adopted projects:
+`templates/generated/gitignore-base.tmpl` has no `.claude/watchdog.jsonl` line and Guardrails 4.6.0 writes no .gitignore
+of its own, so an adoptee's first kill leaves an untracked ledger; small follow-up — the template line plus a
+`# BL-174-GITIGNORE-BACKFILL` sibling in `scripts/upgrade-project.sh`. (3) `scripts/run-lints.sh` discards each lint's
+stderr, so unlike the aggregator it cannot tell a lint's own exit 124 from the watchdog's and names every 124 a kill;
+lints exit 0, 1 or 2 today (the comment above `# BL-374-LINTS-OUTCOME` says so), so a lint that began exiting 124 would
+be mis-labelled, not hidden. (4) The agent shell is a non-interactive zsh: `cdf_run_limited` cannot run there (`set -m`
+cannot be enabled), so every brief and the CLAUDE.md bullet spell it as `/bin/bash -c '…'`; nothing enforces that
+spelling. (5) Reviewer's nits, unfixed: the aggregator has no EXIT trap (pre-existing); neither runner creates the
+ledger's `.claude/` directory (this repo has one; the Guardrails drop the row with a stderr line when it is missing); fd
+9 is inherited by children (harmless). (6) Found by the watchdog, not caused by it: `tests/test-bl276-stdin-hang.sh`'s
+cleanup expands `$MUTANTS` unquoted, so on a checkout path with a space it leaves `tests/.bl276-mutant-*` copies behind,
+and its run leaves a straggler the watchdog ends as `reason=stragglers`; to file as its own entry. (7) Direction (5):
+`fix/bl370-gate-fast-path` (`d95bd8fb`, 30 commits behind main) gets its re-review only under this wiring — its first
+review is the run that panicked the host. The branch is item 1 of `## BL-369:`'s plan, which reserves BL-370 for it; no
+`## BL-370:` entry exists yet, so that entry — BL-369 item 1 until it is written — owns the re-review, not this one.
+
+**Residuals (2026-12-09, PR #547).** (1) No standing test pins `# BL-374-LIVE-CI-FAIL`: with the always-skip mutant and
+the normal CI fixture the suite still passes 64/0/0, so only the manual proof in `ea35f9ba` covers the line; the
+reviewer's smallest fix is an S5 case C3 running the suite with CI set and no fixture (about 2 s, expect nine
+`[FAIL] … CI is set` rows) plus a mutant M14 on the marker. (2) The first Linux run of the live cases passed (run
+48199218724, `unit-shard (sast)`: `Results: 64 passed, 0 failed, 0 skipped`, 103 s), but on that run three legs passed
+the workflow's 576 s re-pin line under the 720 s cap — `rest` 646 s (598–612 s on main before; bl374 had already left
+it), `sast` 597 s (it gained the suite), `adopt` 588 s. Rebalancing is `## BL-350:`'s process and Karl's call.
 
 ## BL-391: Scope `pre-commit-gate.sh` with Claude Code's hook `if` filter so the process is not started for a command it cannot concern (`## BL-370:` step 2)
 
@@ -29677,3 +29688,24 @@ the same hole `_is_git_commit` (BL-020) has today, and one `## BL-370:`'s bare `
 **Done when.** The minimum-version ruling exists; the handlers are generated, registered and propagated; the
 differential in `tests/test-bl370-gate-fast-path.sh` still shows identical decisions on every case; and a measured
 token-less call (`ls -la`) no longer starts the hook process at all.
+
+## BL-392: `tests/test-bl276-stdin-hang.sh`'s cleanup word-splits `$MUTANTS`, so on a checkout path with a space it leaves mutant copies behind and a straggler for the watchdog
+
+**Logged:** 2026-12-09 (Karl's ruling B1, 2026-12-08; first recorded in `## BL-374:`'s residual (6) and a Qdrant insight of
+2026-10-29)
+**Category:** Defect (test hygiene)
+**Severity:** Low — no product code is involved; every run on this host leaves files behind
+**Status:** Open
+
+**What.** The suite's EXIT cleanup is `for m in $MUTANTS; do rm -f "$m"; done`, with `MUTANTS` a space-separated string
+built by `MUTANTS="$MUTANTS $dst"`. The repository path contains a space (`Claude Projects`), so each mutant path splits
+into two words: the real copies survive as untracked `tests/.bl276-mutant-a5.<pid>.sh` and
+`tests/.bl276-mutant-a6.<pid>.sh`, and `rm -f` runs on path fragments. Every run on this Mac leaves a pair; on
+2026-12-05 there were pairs in the `bl374` and `bl370` worktrees. Separately, a run under `cdf_run_limited` ends with
+`[WATCHDOG] KILLED reason=stragglers` (the suite exits by itself; the watchdog then sweeps leftovers in its process
+group, rc unchanged), so the suite leaves a process behind at exit.
+
+**Fix.** Keep the mutant paths in an indexed array (bash 3.2 safe) or a newline-separated temp file and remove each
+quoted; find and reap the straggler the watchdog reports (a background child the suite starts and does not wait for).
+Prove it with a run from a checkout path that contains a space: no `tests/.bl276-mutant-*` left and no
+`reason=stragglers` line.
