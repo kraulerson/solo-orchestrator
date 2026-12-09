@@ -74,7 +74,10 @@ here.
   3600 s; the wrapper's header derives it from `## BL-350:`'s measured
   suites and the ~20 min aggregator children). A clone below 4.6.0 gets ONE
   `[WATCHDOG] absent:` line per process and the children run unbounded, as
-  before — loud, never fail-closed, because no CI leg has a 4.6.0 clone.
+  before — loud, never fail-closed: the CI unit lane runs suites directly,
+  not through these runners, and a runner's HOME holds no Guardrails clone
+  (the pinned v4.6.0 fixture is `SOIF_TEST_CDF_FIXTURE`, which the wrapper
+  does not read).
   Reproductions of a suspected loop happen only with Karl present: foreground,
   never `run_in_background`, never `<&-`. Sample the zone the panic exhausted
   before and after any long run:
