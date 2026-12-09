@@ -1063,6 +1063,38 @@ t_abort_leaves_no_trace() {   # killing test: # BL-109-PLAN-NOTRACE
   rm -rf "$b" "$b2"
 }
 
+t_adoptee_kept_file_is_notice_not_add() {   # killing test: # BL-365-EXISTING-NOT-ADD
+  # `## BL-365:` — adoption keeps an adoptee's own docs/reference/<guide>.md and leaves it
+  # OUT of files{} (# BL-337-WRITTEN-ONLY), so the ADD detector saw "shipped, untracked" and
+  # offered the framework's guide as an `add` over the owner's file (a diff from /dev/null,
+  # `batch` consent, no base sha). A path that EXISTS on disk is a notice, never an add.
+  # The control keeps the loop honest: a shipped file that is genuinely absent is still an add.
+  local b; b="$(mktemp -d)"; mk_fixture "$b" real
+  local g="docs/reference/builders-guide.md" ok=1
+  printf '# their builders guide\n' > "$PROJ/$g"
+  jq --arg g "$g" 'del(.currency.files[$g])' "$PROJ/.claude/manifest.json" > "$PROJ/.claude/m.tmp" \
+    && mv "$PROJ/.claude/m.tmp" "$PROJ/.claude/manifest.json"
+  cp "$PROJ/$g" "$b/guide.before"
+  local run rc=0
+  run="$(soif_plan_run "$PROJ" "$FW" "$FW/init.sh" "$b/nocdf" 2>"$b/err")" || rc=$?
+  if [ "$rc" != 0 ] || [ -z "$run" ]; then
+    fail_ "an adoptee's kept file is a notice, never an add" "plan run FAILED (rc=$rc): $(head -4 "$b/err" | tr '\n' ' ')"
+    rm -rf "$b"; return
+  fi
+  local m="$run/manifest.json" up="$run/UPDATE-PLAN.md"
+  [ "$(jq -r --arg i "add:$g" '[.items[] | select(.id==$i)] | length' "$m")" = "0" ] \
+    || { ok=0; echo "    the kept file is STILL offered as an add (item add:$g)"; }
+  grep -qE "^- \[ \] .*$g" "$up" && { ok=0; echo "    UPDATE-PLAN.md carries a selection line for $g"; }
+  grep -qE "^- \(kept\) .*$g" "$up" || { ok=0; echo "    no (kept) notice names $g"; }
+  cmp -s "$b/guide.before" "$PROJ/$g" || { ok=0; echo "    the project's own file changed"; }
+  # control: genuinely absent shipped file is still an add
+  [ "$(jq -r '.items[] | select(.id=="add:templates/generated/adr.tmpl") | .verb' "$m")" = "add" ] \
+    || { ok=0; echo "    control: the absent shipped file adr.tmpl is no longer an add"; }
+  [ "$ok" = 1 ] && pass "an adoptee's kept file (on disk, not in files{}) is a (kept) notice and never an add, left byte-identical; a genuinely absent shipped file is still an add" \
+    || fail_ "adoptee kept file" "see above"
+  rm -rf "$b"
+}
+
 # ── registry + run ───────────────────────────────────────────────────────────
 ALL_TESTS="t_folder_shape t_exclusive_mkdir t_verbs_and_rename t_retire_emitted \
 t_grammar_pin t_base_sha_recorded t_rollup_shallow_fallback t_pin_absent_degrades \
@@ -1072,7 +1104,7 @@ t_i1_fence_catches_stray_outside_run_folder t_hook_item_consent_full_diff \
 t_i11_consent_scope_simultaneous_drift t_i11_payload_cross_product \
 t_i11_empty_payload_hard_error t_payload_predicate_strictness \
 t_retire_tier_derived_from_path t_missing_tracked_file_restored \
-t_abort_leaves_no_trace \
+t_abort_leaves_no_trace t_adoptee_kept_file_is_notice_not_add \
 t_plan_dispatch_creates_run_folder t_plan_blocked_under_sentinel"
 
 echo "== tests/test-plan-staging.sh (LIB_ROOT=$LIB_ROOT) =="
