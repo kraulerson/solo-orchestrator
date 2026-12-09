@@ -146,9 +146,11 @@ terraform.tfvars.json
 .claude/claude-commits.jsonl
 
 # BL-374-LEDGER-IGNORE — the Development Guardrails watchdog's ledger. Its
-# `cdf_run_limited` (scripts/run-limited.sh) and the runaway-scan hook append one
-# JSON row per process tree they kill, to .claude/watchdog.jsonl relative to the
-# directory they ran in, and write no .gitignore of their own. Per-clone runtime
-# state, not project content: tracked, every kill on one machine would dirty
-# every other clone's tree.
+# `cdf_run_limited` (scripts/run-limited.sh) appends one JSON row per process tree
+# it kills, to .claude/watchdog.jsonl relative to the directory it ran in, and
+# writes no .gitignore of its own (the runaway-scan hook only reports). Per-clone
+# runtime state, not project content: tracked, every kill would leave the tree
+# modified, and committed rows would carry one clone's kills into every other.
+# A copy committed before this line needs one manual step, once:
+#     git rm --cached .claude/watchdog.jsonl
 .claude/watchdog.jsonl

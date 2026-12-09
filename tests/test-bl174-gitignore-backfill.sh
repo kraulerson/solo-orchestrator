@@ -65,9 +65,9 @@ LINE_CC='.claude/claude-commits.jsonl'
 LINE_LK='.claude/*.json.lock'
 PROBE_LK='.claude/process-state.json.lock'
 LINE_LB='.claude/tool-usage.json.lock.break'
-# `## BL-374:` a SEVENTH: the Guardrails watchdog's ledger (`cdf_run_limited` and
-# the runaway-scan hook append one row per kill, cwd-relative). Per-clone runtime
-# state, never project content. Killer of a backfill that drops it: T1, T2, T4.
+# `## BL-374:` a SEVENTH: the Guardrails watchdog's ledger (`cdf_run_limited`
+# appends one row per kill, cwd-relative). Per-clone runtime state, never project
+# content. Killer of a backfill that drops it: T1, T2 (T4 pins idempotence).
 LINE_WD='.claude/watchdog.jsonl'
 # The managed lines, in one place: the messages below count them from here
 # instead of carrying a number that goes stale with the next line.

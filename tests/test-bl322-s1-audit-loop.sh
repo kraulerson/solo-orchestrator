@@ -295,7 +295,7 @@ case_D11() {   # a matched:false commit used the approval; the approved tree com
 # The fourth is the Claude-commit ledger (`## BL-324:`). The fifth is the
 # Guardrails watchdog's ledger (`## BL-374:`), which the init template, the
 # upgrade backfill and adoption's .claude/.gitignore all ignore (killers of a
-# dropped template or adoption line: M18, M19; the backfill is T1/T2/T4 of
+# dropped template or adoption line: M18, M19; the backfill is T1/T2 of
 # tests/test-bl174-gitignore-backfill.sh).
 RUNTIME_FILES=".claude/last-checked-commit.txt .claude/tool-usage.json .claude/tool-usage.json.lw.AbC123 .claude/claude-commits.jsonl .claude/watchdog.jsonl"
 ignored_all() {   # DIR — git ignores every runtime file's path (check-ignore needs no file there)

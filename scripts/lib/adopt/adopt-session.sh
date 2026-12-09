@@ -141,7 +141,7 @@ adopt_write_session_layer() {                          # BL-242-SESSION-STAGE
     adopt_note "/last-checked-commit.txt, /tool-usage.json, /claude-commits.jsonl, /cache/ and /watchdog.jsonl"
   else
     _adopt_session_ignore_rules | adopt_write_file "$root" "$ADOPT_SESSION_IGNORE_REL" || return 1   # BL-322-ADOPT-IGNORE-WRITE
-    adopt_note "Wrote $ADOPT_SESSION_IGNORE_REL: git ignores what the session hooks write (.claude/"
+    adopt_note "Wrote $ADOPT_SESSION_IGNORE_REL: git ignores what the session hooks and the watchdog write (.claude/"
     adopt_note "last-checked-commit.txt, tool-usage.json, claude-commits.jsonl, watchdog.jsonl and the cache/ folder)."
     adopt_note "Your .gitignore is unchanged."
   fi
@@ -199,8 +199,8 @@ ADOPT_SESSION_IGNORE_REL=".claude/.gitignore"
 # Guardrails watchdog's ledger (`## BL-374:`) is written by the second printf.
 _adopt_session_ignore_rules() {
   printf '%s\n' \
-    "# Solo Orchestrator's runtime files. The framework's session hooks rewrite them" \
-    "# in every session; they are not project content. Written by adoption." \
+    "# Solo Orchestrator's runtime files, written by the framework's session hooks and" \
+    "# the Guardrails watchdog; they are not project content. Written by adoption." \
     "/last-checked-commit.txt" \
     "/tool-usage.json.lw.*" \
     "/claude-commits.jsonl" \
