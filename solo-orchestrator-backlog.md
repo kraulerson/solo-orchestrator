@@ -28451,7 +28451,7 @@ before and after a scaffold.
 **Category:** Bug (Currency System, plan staging)
 **Severity:** Low today, Medium once plans can be applied — `--plan` stages, and no `--apply` exists yet, so nothing
 is overwritten; the staged item is a latent overwrite of the owner's own file
-**Status:** Closed — fixed 2026-12-08 on branch fix/bl365-plan-existing-file (`2535cb11`)
+**Status:** Closed — fixed 2026-12-08 on branch fix/bl365-plan-existing-file (`2535cb11`, `6d86ee61`)
 
 **What.** `_soif_plan_derive_items` (`scripts/lib/plan-staging.sh`) emits an `add` item for a framework file that is
 absent from `currency.files{}` without checking whether the path exists on disk. Adoption keeps an adoptee's own
@@ -28475,7 +28475,21 @@ Absent paths still add; tracked paths keep their classification. Marker `# BL-36
 `t_adoptee_kept_file_is_notice_not_add` in `tests/test-plan-staging.sh` (adoptee guide on disk, out of files{}: no add
 item, a `(kept)` notice, file byte-identical; control: an absent shipped file is still an add). RED before the fix
 (25 passed, 1 failed), GREEN after (26/0); mutation: the condition forced to `if false; then` gave 25/1, restored
-byte-identical gave 26/0. Not added to `tests/test-bl099-guard-coverage.sh`'s plan rows (left open).
+byte-identical gave 26/0. Not added to `tests/test-bl099-guard-coverage.sh`'s plan rows (parked).
+
+Review round 1 (`6d86ee61`): the notice branches on `cmp -s` against the framework source. A file byte-identical to
+upstream gets "the project already holds the framework's current copy of <path>, untracked (not offered as an add)",
+because an ordinary `--sync-framework` writes a newly shipped file without recording it in `currency.files{}`
+(`## BL-393:`) and "yours is kept" would call the framework's own copy the owner's; a differing file keeps the "yours
+is kept" text. `t_untracked_identical_file_is_notice_not_add` pins the first branch (RED 27/1 before, 28/0 after).
+`t_dangling_symlink_is_notice_not_add` pins the `-L` half of the existence check: dropping it gave 27/1, restored
+gave 28/0.
+
+**Residuals.**
+- The sibling `# BL-109-MISSING` arm in `scripts/lib/freshness-detect.sh` (`if [ ! -f "$proj/$rel" ]`) still stages an
+  `add` over a TRACKED path held by a dangling symlink or a directory ("tracked but not on disk"). Out of scope here.
+- On a case-insensitive disk a user file `ADR.tmpl` makes the notice name the framework's spelling `adr.tmpl` (the
+  `## BL-293:` pattern). The behaviour is safe: nothing is offered and nothing is written.
 
 ## BL-366: adoption never installs the `templates/generated/*.tmpl` skeletons init.sh copies into every scaffold
 
@@ -29815,3 +29829,22 @@ ends only those subshells, not their children.
 quoted; end the whole trees, not just the subshells (`exec sleep` in the writer, so the kill reaches the sleep; end the
 poll loop's child itself). Prove it with a run from a checkout path that contains a space: no `tests/.bl276-mutant-*`
 left and no `reason=stragglers` line.
+
+## BL-393: `upgrade-project.sh --sync-framework` writes framework files without recording them in `currency.files{}`
+
+**Logged:** 2026-12-08 (`## BL-365:`'s review)
+**Category:** Defect (Currency System)
+**Severity:** Low — nothing is overwritten or lost; the project's Currency System record is incomplete
+**Status:** Open
+
+**What.** After an ordinary `upgrade-project.sh --sync-framework`, a newly shipped framework file (for example a new
+`scripts/*.sh`, copied by `_bl099_sync_scripts`) is on disk, byte-identical to upstream, and is not in
+`currency.files{}` (measured in `## BL-365:`'s review: `in files{}? false`). Every later `upgrade-project.sh --plan`
+then reports it on every run, as the `kept` notice of `## BL-365:` ("the project already holds the framework's
+current copy of <path>, untracked"), and the freshness check never tracks it for drift or orphaning.
+`grep -n currency scripts/upgrade-project.sh` shows only the line that sources `lib/currency-manifest.sh` and the
+`--plan` help text: the sync records nothing.
+
+**Direction (not done here).** `--sync-framework` records what it writes in `currency.files{}`, in line with
+`# BL-337-WRITTEN-ONLY` (adoption records only what its own run wrote). Pin it with a case that syncs a newly shipped
+file and reads the manifest row back.
