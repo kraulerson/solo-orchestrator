@@ -29638,7 +29638,7 @@ skip row) SKIP BY NAME on the runner (51 passed, 0 failed, 9 skipped) and run on
 the Ctrl-C fix is pinned by nothing. Karl's call: (A) move the pin to a 4.6.0 commit in its own change — six other
 suites read it (bl277, bl318-g4g6, bl320, bl322-s5, bl323, upgrade-cdf-refresh: `grep -rl cdf-fixture.sh tests/` returns
 eight, less the helper itself and bl374, whose only hit is a message string) and must be re-run — or (B) leave it; repo
-doctrine says real-clone cases fail, not skip, on CI, which favours A. (2) [Resolved 2026-12-09 on branch
+doctrine says real-clone cases fail, not skip, on CI, which favours A. (2) [Resolved 2026-12-08 on branch
 `fix/bl374-watchdog-gitignore` (`1522af2e`), Karl's ruling G1: `.claude/watchdog.jsonl` is in the template
 (`# BL-374-LEDGER-IGNORE`), the upgrade backfill (`# BL-374-GITIGNORE-BACKFILL`) and adoption's `.claude/.gitignore`
 rules and kept-theirs note (`# BL-374-ADOPT-IGNORE-WATCHDOG`), each mutation-proven.] Generated and adopted projects:
@@ -29658,13 +29658,21 @@ and its run leaves a straggler the watchdog ends as `reason=stragglers`; to file
 review is the run that panicked the host. The branch is item 1 of `## BL-369:`'s plan, which reserves BL-370 for it; no
 `## BL-370:` entry exists yet, so that entry — BL-369 item 1 until it is written — owns the re-review, not this one.
 
-**Residuals (2026-12-09, PR #547).** (1) No standing test pins `# BL-374-LIVE-CI-FAIL`: with the always-skip mutant and
+**Residuals (2026-12-08, PR #547).** (1) No standing test pins `# BL-374-LIVE-CI-FAIL`: with the always-skip mutant and
 the normal CI fixture the suite still passes 64/0/0, so only the manual proof in `ea35f9ba` covers the line; the
 reviewer's smallest fix is an S5 case C3 running the suite with CI set and no fixture (about 2 s, expect nine
 `[FAIL] … CI is set` rows) plus a mutant M14 on the marker. (2) The first Linux run of the live cases passed (run
 48199218724, `unit-shard (sast)`: `Results: 64 passed, 0 failed, 0 skipped`, 103 s), but on that run three legs passed
 the workflow's 576 s re-pin line under the 720 s cap — `rest` 646 s (598–612 s on main before; bl374 had already left
-it), `sast` 597 s (it gained the suite), `adopt` 588 s. Rebalancing is `## BL-350:`'s process and Karl's call.
+it), `sast` 597 s (it gained the suite), `adopt` 588 s. Rebalancing is `## BL-350:`'s process and Karl's call. G1's
+review (2026-12-08) left three more. (3) The Guardrails call the ledger an audit file to "read or stage"
+(`hooks/config-guard.sh`, `docs/HOOK_REFERENCE.md`); with the ignore line, `git add .claude/watchdog.jsonl` is refused
+unless forced, so an agent following that advice hits git's refusal — Karl to rule whether Solo keeps ignoring it and
+the Guardrails change their wording, or the reverse. (4) The ledger path is relative to the command's working directory:
+a kill run from a subdirectory that has its own `.claude/` writes `<sub>/.claude/watchdog.jsonl`, which the anchored
+root line and adoption's `/watchdog.jsonl` do not cover (from a subdirectory without `.claude/` the row is dropped with
+a stderr line). (5) `scripts/verify-install.sh`'s `fix_gitignore`, run when a generated project has no `.gitignore`,
+writes a fixed file with none of the `.claude/` runtime lines — a writer older than this change, not a regression.
 
 ## BL-391: Scope `pre-commit-gate.sh` with Claude Code's hook `if` filter so the process is not started for a command it cannot concern (`## BL-370:` step 2)
 
@@ -29691,21 +29699,25 @@ token-less call (`ls -la`) no longer starts the hook process at all.
 
 ## BL-392: `tests/test-bl276-stdin-hang.sh`'s cleanup word-splits `$MUTANTS`, so on a checkout path with a space it leaves mutant copies behind and a straggler for the watchdog
 
-**Logged:** 2026-12-09 (Karl's ruling B1, 2026-12-08; first recorded in `## BL-374:`'s residual (6) and a Qdrant insight of
+**Logged:** 2026-12-08 (Karl's ruling B1; first recorded in `## BL-374:`'s residual (6) and a Qdrant insight of
 2026-10-29)
 **Category:** Defect (test hygiene)
-**Severity:** Low — no product code is involved; every run on this host leaves files behind
+**Severity:** Low — no product code is involved; every run from a checkout path containing a space leaves files behind
 **Status:** Open
 
 **What.** The suite's EXIT cleanup is `for m in $MUTANTS; do rm -f "$m"; done`, with `MUTANTS` a space-separated string
 built by `MUTANTS="$MUTANTS $dst"`. The repository path contains a space (`Claude Projects`), so each mutant path splits
 into two words: the real copies survive as untracked `tests/.bl276-mutant-a5.<pid>.sh` and
-`tests/.bl276-mutant-a6.<pid>.sh`, and `rm -f` runs on path fragments. Every run on this Mac leaves a pair; on
-2026-12-05 there were pairs in the `bl374` and `bl370` worktrees. Separately, a run under `cdf_run_limited` ends with
+`tests/.bl276-mutant-a6.<pid>.sh`, and `rm -f` runs on path fragments. Every run from a checkout path containing a space
+— this repository's on this Mac — leaves a pair (a run from a path without one leaves none); on 2026-12-05 there were
+pairs in the `bl374` and `bl370` worktrees. Separately, a run under `cdf_run_limited` ends with
 `[WATCHDOG] KILLED reason=stragglers` (the suite exits by itself; the watchdog then sweeps leftovers in its process
-group, rc unchanged), so the suite leaves a process behind at exit.
+group, rc unchanged), so the suite leaves processes behind at exit: a review on 2026-12-08 listed 11 in 6 orphaned trees
+in its process group after it exited — the writer's `sleep $((bound+10))` and the poll loop's `bash "$script"` (a mutant
+suite, still running, with its stub `glab` children). The suite waits for its two background subshells, but its `kill`
+ends only those subshells, not their children.
 
 **Fix.** Keep the mutant paths in an indexed array (bash 3.2 safe) or a newline-separated temp file and remove each
-quoted; find and reap the straggler the watchdog reports (a background child the suite starts and does not wait for).
-Prove it with a run from a checkout path that contains a space: no `tests/.bl276-mutant-*` left and no
-`reason=stragglers` line.
+quoted; end the whole trees, not just the subshells (`exec sleep` in the writer, so the kill reaches the sleep; end the
+poll loop's child itself). Prove it with a run from a checkout path that contains a space: no `tests/.bl276-mutant-*`
+left and no `reason=stragglers` line.
