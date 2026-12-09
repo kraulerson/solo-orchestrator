@@ -2735,7 +2735,9 @@ adopted one now gets the same one, from the same code
   reads; `## BL-324:` — it is written after each commit, so a tracked copy
   would be modified after every one) and `.claude/cache/` (the freshness
   check's cache, written in every session once the manifest has a `currency`
-  block, which adoption stamps since `## BL-337:`). Before this the first two
+  block, which adoption stamps since `## BL-337:`) and `.claude/watchdog.jsonl`
+  (the Development Guardrails watchdog's ledger: one row per process tree
+  `cdf_run_limited` kills; `## BL-374:`). Before this the first two
   sat untracked in an adopted project (`## BL-322:`). A new project's
   `.gitignore` from `init.sh` has one more `.claude/` runtime line, for a file
   an adopted project does not get: `.claude/last-gate-pass.txt` (the receipt of
@@ -2769,10 +2771,12 @@ adopted one now gets the same one, from the same code
   `bash scripts/session-freshness-check.sh --snooze render-base-unknown`
   quiets it until one of those templates changes in the framework.
 - **Adoption does not change your own `.gitignore`. The first
-  `upgrade-project.sh --sync-framework` does:** it appends four commented
-  blocks (`.claude/last-checked-commit.txt`, `.claude/last-gate-pass.txt`,
-  `.claude/tool-usage.json`, `.claude/claude-commits.jsonl`), even where
-  `.claude/.gitignore` already covers three of them. That is also how a project
+  `upgrade-project.sh --sync-framework` does:** it appends six commented
+  blocks and one bare line (`.claude/last-checked-commit.txt`,
+  `.claude/last-gate-pass.txt`, `.claude/tool-usage.json`,
+  `.claude/claude-commits.jsonl`, the lock files `.claude/*.json.lock` and
+  `.claude/tool-usage.json.lock.break`, and `.claude/watchdog.jsonl`), even
+  where `.claude/.gitignore` already covers most of them. That is also how a project
   adopted before `.claude/.gitignore` existed gets them.
 - **Not ignored:** `.claude/approvals.jsonl` (the Development Guardrails' record
   of your approvals; whether a project commits it is theirs to decide) and

@@ -957,6 +957,17 @@ _run_idempotent_backfill() {
     if ! grep -qxF '.claude/tool-usage.json.lock.break' .gitignore 2>/dev/null; then
       printf '.claude/tool-usage.json.lock.break\n' >> .gitignore && _bl174_added=1 || true
     fi
+    # `## BL-374:` the Guardrails watchdog's ledger: `cdf_run_limited` appends a row
+    # per kill and writes no .gitignore (the runaway-scan hook only reports).
+    if ! grep -qxF '.claude/watchdog.jsonl' .gitignore 2>/dev/null; then
+      {
+        printf '\n# BL-374 operational state — the Development Guardrails watchdog ledger: one row\n'
+        printf '# per process tree killed by cdf_run_limited. Per-clone runtime state, not\n'
+        printf '# project content. A copy committed before this line needs, once:\n'
+        printf '#     git rm --cached .claude/watchdog.jsonl\n'
+        printf '.claude/watchdog.jsonl\n'
+      } >> .gitignore && _bl174_added=1 || true   # BL-374-GITIGNORE-BACKFILL
+    fi
     if [ "$_bl174_added" -eq 1 ]; then
       print_ok "gitignore sidecar ignore-lines backfilled (BL-174)"
     fi
