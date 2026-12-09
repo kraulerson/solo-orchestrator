@@ -322,6 +322,19 @@ _soif_plan_derive_items() {
       [ -z "$tracked" ] || continue                     # already tracked → not an add
       src="$(_soif_plan_fw_relpath "$fw" "$init" "$rel")"
       [ -f "$fw/$src" ] || continue                     # source must exist upstream
+      # A path already on disk is NOT an add (`## BL-365:`): adoption keeps the adoptee's own
+      # copy and leaves it out of files{} (# BL-337-WRITTEN-ONLY), so an add would stage a
+      # diff from /dev/null over the owner's file. Say so as a notice instead.
+      if [ -e "$proj/$rel" ] || [ -L "$proj/$rel" ]; then                           # BL-365-EXISTING-NOT-ADD
+        # An ordinary --sync-framework writes a newly shipped file without recording it in files{},
+        # so the file may be the framework's own copy: calling that "yours" would be false.
+        if cmp -s "$proj/$rel" "$fw/$src" 2>/dev/null; then
+          printf 'kept\tthe project already holds the framework'"'"'s current copy of %s, untracked (not offered as an add)\n' "$rel" >> "$notices"
+        else
+          printf 'kept\tthe framework ships a file of this name; yours is kept: %s exists in the project and is not a tracked file (not offered as an add)\n' "$rel" >> "$notices"
+        fi
+        continue
+      fi
       # TIER from the path (# BL-109-PLAN-TIER); CONSENT provisional (`batch`), upgraded
       # for hooks + gate scripts by the ONE I11 normalization in soif_plan_run.
       tier="$(_soif_plan_tier_for_path "$rel")"                                     # BL-109-PLAN-TIER
