@@ -136,12 +136,13 @@ adopt_write_session_layer() {                          # BL-242-SESSION-STAGE
   if [ -e "$root/$ADOPT_SESSION_IGNORE_REL" ] || [ -L "$root/$ADOPT_SESSION_IGNORE_REL" ] || adopt_path_under_link "$root" "$ADOPT_SESSION_IGNORE_REL"; then   # BL-322-ADOPT-IGNORE-KEEP
     adopt_note "$ADOPT_SESSION_IGNORE_REL is already yours, so it was left alone. If git shows"
     adopt_note ".claude/last-checked-commit.txt, .claude/tool-usage.json,"
-    adopt_note ".claude/claude-commits.jsonl or .claude/cache/ as untracked, add these lines to it:"
-    adopt_note "/last-checked-commit.txt, /tool-usage.json, /claude-commits.jsonl and /cache/"
+    adopt_note ".claude/claude-commits.jsonl, .claude/cache/ or .claude/watchdog.jsonl as untracked,"
+    adopt_note "add these lines to it:"
+    adopt_note "/last-checked-commit.txt, /tool-usage.json, /claude-commits.jsonl, /cache/ and /watchdog.jsonl"
   else
     _adopt_session_ignore_rules | adopt_write_file "$root" "$ADOPT_SESSION_IGNORE_REL" || return 1   # BL-322-ADOPT-IGNORE-WRITE
     adopt_note "Wrote $ADOPT_SESSION_IGNORE_REL: git ignores what the session hooks write (.claude/"
-    adopt_note "last-checked-commit.txt, tool-usage.json, claude-commits.jsonl and the cache/ folder)."
+    adopt_note "last-checked-commit.txt, tool-usage.json, claude-commits.jsonl, watchdog.jsonl and the cache/ folder)."
     adopt_note "Your .gitignore is unchanged."
   fi
 
@@ -194,7 +195,8 @@ ADOPT_SESSION_IGNORE_REL=".claude/.gitignore"
 # of scripts/lib/lock.sh (`## BL-358:`), which a SIGKILL can leave too. The
 # last is the freshness check's cache (`## BL-337:`); init.sh ignores it as
 # `.claude/cache/` in generate_gitignore's heredoc, which it appends after
-# copying gitignore-base.tmpl (the template itself does not name it).
+# copying gitignore-base.tmpl (the template itself does not name it). The
+# Guardrails watchdog's ledger (`## BL-374:`) is written by the second printf.
 _adopt_session_ignore_rules() {
   printf '%s\n' \
     "# Solo Orchestrator's runtime files. The framework's session hooks rewrite them" \
@@ -206,4 +208,5 @@ _adopt_session_ignore_rules() {
     "/*.json.lock" \
     "/tool-usage.json.lock.break" \
     "/cache/"   # BL-337-ADOPT-IGNORE-CACHE
+  printf '%s\n' "/watchdog.jsonl"   # BL-374-ADOPT-IGNORE-WATCHDOG
 }

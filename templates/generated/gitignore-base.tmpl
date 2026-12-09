@@ -76,15 +76,18 @@ terraform.tfvars.json
 # receiving the line (which is the BL-174 defect itself, reintroduced). Same
 # convention as the `# BL-084-TIER-KEY` SYNC-SIBLINGS predicate.
 #
-# A THIRD COPY of three lines in this file (`## BL-322:`, `## BL-324:`), the
-# first sidecar below, the tool-usage ledger and the Claude-commit ledger at the
-# end: an ADOPTED project gets .claude/last-checked-commit.txt,
-# .claude/tool-usage.json and .claude/claude-commits.jsonl ignored by
+# A THIRD COPY of four lines in this file (`## BL-322:`, `## BL-324:`,
+# `## BL-374:`), the first sidecar below, the tool-usage ledger, the Claude-commit
+# ledger and the watchdog ledger at the end: an ADOPTED project gets
+# .claude/last-checked-commit.txt, .claude/tool-usage.json,
+# .claude/claude-commits.jsonl and .claude/watchdog.jsonl ignored by
 # `_adopt_session_ignore_rules` in scripts/lib/adopt/adopt-session.sh, which
 # writes them to .claude/.gitignore as anchored `/last-checked-commit.txt`,
-# `/tool-usage.json` and `/claude-commits.jsonl`. The backfill's `grep -qxF`
-# reads the root .gitignore only, so it does not see that file. Rename or drop
-# any of those lines and change that function in the same commit.
+# `/tool-usage.json`, `/claude-commits.jsonl` and `/watchdog.jsonl`. The
+# backfill's `grep -qxF` reads the root .gitignore only, so it does not see that
+# file. Rename or drop any of those lines and change that function in the same
+# commit. `.claude/watchdog.jsonl` has all three writers: this template, the
+# backfill, and that function.
 #
 # BL-030 operational state — the detection baseline file. Not project
 # content. Updated by scripts/detect-out-of-band-commits.sh on every
@@ -141,3 +144,11 @@ terraform.tfvars.json
 # only reader, scripts/detect-out-of-band-commits.sh, reads it for the commits
 # since .claude/last-checked-commit.txt, which is ignored and per-clone too.
 .claude/claude-commits.jsonl
+
+# BL-374-LEDGER-IGNORE — the Development Guardrails watchdog's ledger. Its
+# `cdf_run_limited` (scripts/run-limited.sh) and the runaway-scan hook append one
+# JSON row per process tree they kill, to .claude/watchdog.jsonl relative to the
+# directory they ran in, and write no .gitignore of their own. Per-clone runtime
+# state, not project content: tracked, every kill on one machine would dirty
+# every other clone's tree.
+.claude/watchdog.jsonl

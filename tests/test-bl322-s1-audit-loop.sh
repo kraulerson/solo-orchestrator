@@ -292,8 +292,12 @@ case_D11() {   # a matched:false commit used the approval; the approved tree com
 # ── I: init.sh's .gitignore ──────────────────────────────────────────────────
 # The third path is a temp scripts/lib/ledger-write.sh leaves when SIGKILL takes a
 # writer mid-write (`## BL-314:`): a full copy of the ledger until the next sweep.
-# The fourth is the Claude-commit ledger (`## BL-324:`).
-RUNTIME_FILES=".claude/last-checked-commit.txt .claude/tool-usage.json .claude/tool-usage.json.lw.AbC123 .claude/claude-commits.jsonl"
+# The fourth is the Claude-commit ledger (`## BL-324:`). The fifth is the
+# Guardrails watchdog's ledger (`## BL-374:`), which the init template, the
+# upgrade backfill and adoption's .claude/.gitignore all ignore (killers of a
+# dropped template or adoption line: M18, M19; the backfill is T1/T2/T4 of
+# tests/test-bl174-gitignore-backfill.sh).
+RUNTIME_FILES=".claude/last-checked-commit.txt .claude/tool-usage.json .claude/tool-usage.json.lw.AbC123 .claude/claude-commits.jsonl .claude/watchdog.jsonl"
 ignored_all() {   # DIR — git ignores every runtime file's path (check-ignore needs no file there)
   local d="$1" f bad=""
   for f in $RUNTIME_FILES; do
@@ -388,6 +392,12 @@ case_A2() {   # an adoptee's own .claude/.gitignore is left as it was
   named="$(grep -E '(^|[ :])/last-checked-commit\.txt' "$RUN_OUT")"
   grep -qE '(^|[ :])/tool-usage\.json' <<< "$named" && grep -qE '(^|[ :])/claude-commits\.jsonl' <<< "$named" \
     || { CASE_DETAIL="the run does not name the lines to add (/last-checked-commit.txt, /tool-usage.json, /claude-commits.jsonl)"; return 1; }
+  # `## BL-374:` the watchdog ledger is one of them, and so is the untracked-file
+  # sentence above it: an adoptee that keeps its own file is told about it too.
+  grep -qE '(^|[ :])/watchdog\.jsonl' <<< "$named" \
+    || { CASE_DETAIL="the run does not name /watchdog.jsonl among the lines to add: $named"; return 1; }
+  grep -qE '\.claude/watchdog\.jsonl' "$RUN_OUT" \
+    || { CASE_DETAIL="the run does not name .claude/watchdog.jsonl among the files git may show as untracked"; return 1; }
 }
 
 check() {   # LABEL CASE
@@ -471,13 +481,15 @@ mutant M11 "$DET" '# BL-322-APPROVED-SHA' '         then .ok += [$e.commit | tos
 SES=scripts/lib/adopt/adopt-session.sh
 mutant M7 "$SES" '# BL-322-ADOPT-IGNORE-WRITE' '    :' case_A1 "adoption writes no ignore rule"
 mutant M8 "$SES" '# BL-322-ADOPT-IGNORE-KEEP' '  if false; then' case_A2 "adoption writes over the adoptee's own .claude/.gitignore"
-mutant_drop M14 "$SES" '    adopt_note "/last-checked-commit.txt, /tool-usage.json, /claude-commits.jsonl and /cache/"' case_A2 "the kept-theirs note stops naming the lines"
+mutant_drop M14 "$SES" '    adopt_note "/last-checked-commit.txt, /tool-usage.json, /claude-commits.jsonl, /cache/ and /watchdog.jsonl"' case_A2 "the kept-theirs note stops naming the lines"
 mutant_drop M15 "$SES" '    "/tool-usage.json.lw.*" \' case_A1 "adoption stops ignoring the ledger writer's temps (BL-314)"
 mutant_drop M16 "$SES" '    "/claude-commits.jsonl" \' case_A1 "adoption stops ignoring the Claude-commit ledger (BL-324)"
 TPL=templates/generated/gitignore-base.tmpl
 mutant_drop M9 "$TPL" '.claude/tool-usage.json' case_I1 "init.sh's template stops ignoring the MCP tool ledger"
 mutant_drop M10 "$TPL" '.claude/last-checked-commit.txt' case_I1 "init.sh's template stops ignoring the detector's baseline"
 mutant_drop M17 "$TPL" '.claude/claude-commits.jsonl' case_I1 "init.sh's template stops ignoring the Claude-commit ledger (BL-324)"
+mutant_drop M18 "$TPL" '.claude/watchdog.jsonl' case_I1 "init.sh's template stops ignoring the Guardrails watchdog ledger (BL-374)"
+mutant M19 "$SES" '# BL-374-ADOPT-IGNORE-WATCHDOG' '  :' case_A1 "adoption stops ignoring the Guardrails watchdog ledger (BL-374)"
 
 echo
 echo "Results: $PASSED passed, $FAILED failed, $SKIPPED skipped"
