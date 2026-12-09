@@ -61,7 +61,7 @@
 #       P4  every Guardrails message the docs quote is in the Guardrails hooks.
 #           It reads a private copy of the pinned Guardrails fixture
 #           (tests/test-helpers/cdf-fixture.sh, SOIF_TEST_CDF_FIXTURE, CDF
-#           4.4.1 with full history; `## BL-322:` S5), which must be 4.4.0 or
+#           4.6.0 with full history; `## BL-322:` S5), which must be 4.4.0 or
 #           later with each commit an old message is quoted from in its
 #           history. Under CI with no fixture P4, P4m and P4u FAIL; locally
 #           they fall back to ~/.claude-dev-framework when it passes the same

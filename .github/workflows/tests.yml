@@ -319,9 +319,9 @@ jobs:
       - name: Fetch the pinned Guardrails fixture (BL-322 S5)
         # `## BL-322:` S5. The cases that need a REAL Development Guardrails
         # (CDF) clone (bl320 R10/E1, upgrade-cdf-refresh T1/T3-T5, bl318-g4g6
-        # P4/P4m/P4u) read ONE fixture: CDF at the full commit id pinned in
-        # tests/test-helpers/cdf-fixture.sh (CDF_FIXTURE_PIN, v4.4.1), fetched
-        # here once per leg with its whole history (the repository is ~0.5MB)
+        # P4/P4m/P4u, and bl374's live V/I/MI cases) read ONE fixture: CDF at the full commit id pinned in
+        # tests/test-helpers/cdf-fixture.sh (CDF_FIXTURE_PIN, v4.6.0), fetched
+        # here once per leg with its whole history (the pack is ~0.75MB at v4.6.0)
         # and refused unless `git rev-parse HEAD` is the pin. Each suite copies
         # it into its own temp dir, so no suite can change it, and under CI a
         # missing or wrong fixture makes those cases FAIL, never skip. Before
@@ -1038,6 +1038,7 @@ jobs:
             # bl131-domsink-rules WAS HERE until 2026-10-19 (BL-350, refit) and is in `pin_mcp`.
             tests/test-bl118-sast-dom-xss.sh           #  13s
             tests/test-bl200-syntax-canary.sh          # THE canary (fast): keeps the exact-spelling pin beside the sast toolchain
+            tests/test-bl374-run-limited-wiring.sh     # ~100s with the live cases on the v4.6.0 pin (2s when they skipped); `rest` was 598-612s on main, `sast` 386-427s (2026-12-08)
             # bl261-contributor-sast-live WAS HERE until 2026-10-30 (BL-350, the 26.04 refit) and is in `pin_adopt_b`; semgrep is on every leg.
             # tests/test-bl200-syntax-detector.sh is deliberately NOT here. It first landed in
             # this shard and pushed it from ~4m46 typical to 6m31, and a slow-registry evening
