@@ -131,6 +131,10 @@ CONFIRM_DOC_OVERWRITE=false
 # backup or the write itself failed) — the sync exits non-zero so the refusal
 # is never silent.
 DOC_APPLY_FAILED=false
+# `## BL-393:` the project-relative paths this sync wrote, one per line, and
+# whether recording them in currency.files{} failed (also a non-zero exit).
+SYNC_WRITTEN=""
+CURRENCY_RECORD_FAILED=false
 
 # BL-018: BL-016-style structured error helper (summary + reason + action + context).
 _upgrade_fail() {
@@ -1233,6 +1237,8 @@ _bl099_sync_scripts() {
       continue
     fi
     synced=$((synced + 1))
+    SYNC_WRITTEN="$SYNC_WRITTEN$rel
+"   # BL-393-SYNC-LEDGER-SCRIPT
     _bl099_mirror_mode "$src" "$dst" || print_warn "  (could not mirror the file mode onto $rel — contents are correct)"
     print_ok "  synced $rel"
   done <<EOF
@@ -1634,6 +1640,8 @@ _bl099_doc_apply() {
         DOC_APPLY_FAILED=true
         return 1
       fi
+      SYNC_WRITTEN="$SYNC_WRITTEN${pfile#"$PROJECT_ROOT"/}
+"   # BL-393-SYNC-LEDGER-DOC
       _bl099_mirror_mode "$src" "$pfile" || print_warn "    (could not mirror the file mode onto $label — contents are correct)"
       print_ok "    overwrote $label (backup: $bak)." ;;
     *)
@@ -1894,6 +1902,26 @@ _bl099_stamp_pin() {
   print_ok "  pinned .claude/manifest.json.soloFrameworkCommit = ${commit}${dirty}"
 }
 
+# (4a) CURRENCY RECORD — `## BL-393:` each Currency System file this run wrote
+# (a vendored script it copied, a reference doc it overwrote) gets its files{}
+# row, built by the birth writer, so the freshness check watches it and --plan
+# stops naming it as an untracked copy. Nothing it left alone is recorded
+# (`# BL-337-WRITTEN-ONLY`), and a project with no currency block gains none.
+# The rows hash the bytes on disk, which the writes above verified equal to the
+# framework's working tree, the tree the pin below names. A failed record is a
+# [FAIL] and a non-zero exit: the files are synced, so a re-run writes nothing
+# and cannot record them.
+_bl393_record_currency() {
+  local mf="$PROJECT_ROOT/.claude/manifest.json" n="" rc=0
+  n="$(soif_currency_record_written "$mf" "$ORCHESTRATOR_ROOT/init.sh" "$ORCHESTRATOR_ROOT" "$PROJECT_ROOT" "$SYNC_WRITTEN")" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    print_fail "  FAILED to record the files this sync wrote in .claude/manifest.json's currency.files{} (see the message above). They are synced, but the freshness check will not watch them and --plan will list them as untracked copies; a re-run writes nothing, so it cannot record them."
+    CURRENCY_RECORD_FAILED=true   # BL-393-SYNC-RECORD-FAIL
+    return 0
+  fi
+  if [ "$n" -gt 0 ]; then print_ok "  recorded $n file(s) this sync wrote in .claude/manifest.json's currency.files{}"; fi
+}
+
 # Orchestrator for the whole sync flow (steps b–f + docs + pin).
 _run_sync_framework() {
   # `## BL-333:` (R-BL333-12) the matrix's history lookup and the pin name the
@@ -1934,6 +1962,8 @@ _run_sync_framework() {
   . "$SCRIPT_DIR/lib/scaffold-shipped-set.sh"
   # shellcheck source=/dev/null
   . "$SCRIPT_DIR/lib/hook-templates.sh"
+  # shellcheck source=/dev/null
+  . "$SCRIPT_DIR/lib/currency-manifest.sh"
 
   local mode_label="apply"
   [ "$DRY_RUN" = true ] && mode_label="dry-run — nothing will be written"
@@ -1962,9 +1992,11 @@ _run_sync_framework() {
   _bl333_sync_tool_matrix   # BL-333-MATRIX-SYNC
   _postmvp_policy_notice
   if [ "$DRY_RUN" = true ]; then
+    print_info "[dry-run] would record each Currency System file it writes in .claude/manifest.json's currency.files{} (only when the project has a currency block)."
     print_info "[dry-run] would stamp .claude/manifest.json.soloFrameworkCommit to the framework HEAD."
   else
     print_step "Framework pin"
+    _bl393_record_currency   # BL-393-SYNC-RECORD
     _bl099_stamp_pin
   fi
 
@@ -1976,6 +2008,11 @@ _run_sync_framework() {
   # was updated when it was not.
   if [ "$DOC_APPLY_FAILED" = true ]; then
     print_fail "Framework sync finished, but one or more reference docs or tool-matrix files could NOT be applied — the backup or the write itself failed (see the REFUSING / FAILED lines above). Nothing upstream was applied to them, and each still holds its original bytes unless its line above says to restore it from its backup."
+  fi
+  if [ "$CURRENCY_RECORD_FAILED" = true ]; then
+    print_fail "Framework sync finished, but the files it wrote are NOT recorded in .claude/manifest.json's currency.files{} (see the FAILED line above)."
+  fi
+  if [ "$DOC_APPLY_FAILED" = true ] || [ "$CURRENCY_RECORD_FAILED" = true ]; then   # BL-393-SYNC-RECORD-EXIT
     exit 1
   fi
   if [ "$DRY_RUN" = true ]; then

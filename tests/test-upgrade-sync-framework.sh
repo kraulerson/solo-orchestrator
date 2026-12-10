@@ -1814,6 +1814,205 @@ t_scriptsync_cp_failure_is_loud() {
   rm -rf "$T"
 }
 
+# ── BL-393: the sync records what it wrote in currency.files{} ──────────────
+# A sync used to copy a newly shipped file without a files{} row, so every later
+# --plan named it in a (kept) notice and the freshness check never watched it.
+# Each fixture is a scratch framework copy (so the pin is a clean commit) and a
+# project born from it: one sync while it has no currency block, then the block
+# built over that tree by soif_currency_block, the writer adoption uses.
+B3_FW=""; B3_P=""
+B3_NEW="scripts/check-versions.sh"     # shipped after the project's birth
+B3_STALE="scripts/resume.sh"           # tracked, an older version on disk
+B3_GUIDE="docs/reference/builders-guide.md"
+
+# _b3_sync <proj> <fw> [args...] — the fake framework's own copy, non-interactive.
+_b3_sync() {
+  local proj="$1" fw="$2"; shift 2
+  ( cd "$proj" && unset GITHUB_BASE_REF; CDF_HOME="$proj/.no-such-cdf" SOIF_NONINTERACTIVE=1 SOIF_FRESHNESS_FETCH=0 \
+      "$fw/scripts/upgrade-project.sh" --sync-framework "$@" </dev/null 2>&1 )
+}
+
+# _b3_plan <proj> <fw> — run --plan, print the run folder it staged (empty on failure).
+_b3_plan() {
+  ( cd "$1" && unset GITHUB_BASE_REF; CDF_HOME="$1/.no-such-cdf" SOIF_NONINTERACTIVE=1 SOIF_FRESHNESS_FETCH=0 \
+      "$2/scripts/upgrade-project.sh" --plan --non-interactive </dev/null 2>&1 ) \
+    | sed -n 's/.*Plan staged: //p' | tail -1
+}
+
+# _b3_born <T> — sets B3_FW and B3_P; rc 1 if the fixture could not be built.
+_b3_born() {
+  local T="$1" blk=""
+  B3_FW="$T/fw"; B3_P="$T/proj"
+  make_fake_framework "$B3_FW"
+  mk_project "$B3_P" python
+  _b3_sync "$B3_P" "$B3_FW" >/dev/null || return 1
+  blk="$( . "$B3_FW/scripts/lib/currency-manifest.sh" \
+          && soif_currency_block "$B3_FW/init.sh" "$B3_FW" "$B3_P" python "$B3_FW" unknown:adopted )" || return 1
+  jq --argjson c "$blk" '.currency = $c' "$B3_P/.claude/manifest.json" > "$T/m" && mv "$T/m" "$B3_P/.claude/manifest.json" || return 1
+  jq -e --arg n "$B3_NEW" --arg s "$B3_STALE" '.currency.files | has($n) and has($s)' "$B3_P/.claude/manifest.json" >/dev/null
+}
+
+# _b3_set_row <T> <rel> — rewrite <rel>'s files{} sha256 to what is on disk now.
+_b3_set_row() {
+  local s; s="$(shasum -a 256 "$B3_P/$2" | awk '{print $1}')"
+  jq --arg k "$2" --arg s "$s" '.currency.files[$k].sha256 = $s' "$B3_P/.claude/manifest.json" > "$1/m" \
+    && mv "$1/m" "$B3_P/.claude/manifest.json"
+}
+
+# ── T-bl393-sync-records-new-file ───────────────────────────────────────────
+# A newly shipped script the sync copies gets the row the birth writer gives it,
+# and a tracked script the sync refreshes gets its row's sha moved to the new
+# bytes; --plan then offers neither, notices neither, and reports no drift or
+# local edit for them. The row's sha is the pin's: the bytes at the pinned commit.
+t_bl393_sync_records_new_file() {
+  local T="" ok=1; T=$(mktemp -d)
+  _b3_born "$T" || { fail_ "T-bl393-sync-records-new-file" "fixture: could not build the born project"; rm -rf "$T"; return; }
+  local M="$B3_P/.claude/manifest.json"
+  rm -f "$B3_P/$B3_NEW"
+  jq --arg k "$B3_NEW" 'del(.currency.files[$k])' "$M" > "$T/m" && mv "$T/m" "$M"
+  printf '#!/usr/bin/env bash\necho OLD-RESUME\n' > "$B3_P/$B3_STALE"
+  _b3_set_row "$T" "$B3_STALE"
+  local out rc=0; out=$(_b3_sync "$B3_P" "$B3_FW") || rc=$?
+  [ "$rc" = 0 ] || { ok=0; echo "    sync rc=$rc; tail: $(echo "$out" | tail -4 | tr '\n' ' ')"; }
+  cmp -s "$B3_FW/$B3_NEW" "$B3_P/$B3_NEW" || { ok=0; echo "    fixture: the sync did not copy $B3_NEW"; }
+  # The row the birth writer gives the same tree, field for field.
+  local want got
+  want="$( . "$B3_FW/scripts/lib/currency-manifest.sh" \
+           && soif_currency_block "$B3_FW/init.sh" "$B3_FW" "$B3_P" python "$B3_FW" unknown:adopted \
+           | jq -c --arg k "$B3_NEW" '.files[$k]' )"
+  got="$(jq -c --arg k "$B3_NEW" '.currency.files[$k]' "$M")"
+  [ "$got" != "null" ] && [ "$got" = "$want" ] \
+    || { ok=0; echo "    $B3_NEW row is $got, the birth writer's is $want"; }
+  [ "$(jq -r --arg k "$B3_NEW" '.currency.files[$k].class' "$M")" = M ] || { ok=0; echo "    $B3_NEW row's class is not M"; }
+  local pin head_sha
+  pin="$(jq -r '.soloFrameworkCommit // ""' "$M")"
+  head_sha="$(git -C "$B3_FW" show "$pin:$B3_NEW" 2>/dev/null | shasum -a 256 | awk '{print $1}')"
+  [ "$(jq -r --arg k "$B3_NEW" '.currency.files[$k].sha256' "$M")" = "$head_sha" ] \
+    || { ok=0; echo "    $B3_NEW row's sha is not the bytes at the pin ($pin)"; }
+  [ "$(jq -r --arg k "$B3_STALE" '.currency.files[$k].sha256' "$M")" = "$(shasum -a 256 "$B3_FW/$B3_STALE" | awk '{print $1}')" ] \
+    || { ok=0; echo "    $B3_STALE row still holds the sha of the bytes the sync replaced"; }
+  local run; run="$(_b3_plan "$B3_P" "$B3_FW")"
+  if [ -z "$run" ] || [ ! -f "$run/UPDATE-PLAN.md" ]; then
+    ok=0; echo "    --plan staged no run folder"
+  else
+    local r
+    for r in "$B3_NEW" "$B3_STALE"; do
+      [ "$(jq -r --arg p "$r" '[.items[] | select(.path == $p)] | length' "$run/manifest.json")" = 0 ] \
+        || { ok=0; echo "    --plan stages an item for $r: $(jq -c --arg p "$r" '[.items[] | select(.path == $p) | .id]' "$run/manifest.json")"; }
+      ! command grep -F "$r" "$run/UPDATE-PLAN.md" | command grep -qE '^- \((kept|local-edit)\)' \
+        || { ok=0; echo "    --plan prints a notice for $r: $(command grep -F "$r" "$run/UPDATE-PLAN.md" | head -2 | tr '\n' ' ')"; }
+    done
+  fi
+  [ "$ok" = 1 ] && pass "T-bl393-sync-records-new-file: a newly shipped script the sync copies gets the birth writer's row (class M, sha at the pin), a refreshed tracked row moves to the new bytes, and --plan names neither" \
+    || fail_ "T-bl393-sync-records-new-file" "see above"
+  rm -rf "$T"
+}
+
+# ── T-bl393-kept-guide-stays-out ────────────────────────────────────────────
+# A guide the sync does not write (no doc flag declared) stays out of files{}
+# and keeps --plan's "yours is kept" notice (`# BL-337-WRITTEN-ONLY`).
+t_bl393_kept_guide_stays_out() {
+  local T="" ok=1; T=$(mktemp -d)
+  _b3_born "$T" || { fail_ "T-bl393-kept-guide-stays-out" "fixture: could not build the born project"; rm -rf "$T"; return; }
+  local M="$B3_P/.claude/manifest.json"
+  printf '# their builders guide\n' > "$B3_P/$B3_GUIDE"
+  rm -f "$B3_P/$B3_NEW"   # so the sync writes something and records it
+  jq --arg k "$B3_NEW" 'del(.currency.files[$k])' "$M" > "$T/m" && mv "$T/m" "$M"
+  local out rc=0; out=$(_b3_sync "$B3_P" "$B3_FW") || rc=$?
+  [ "$rc" = 0 ] || { ok=0; echo "    sync rc=$rc"; }
+  jq -e --arg k "$B3_NEW" '.currency.files | has($k)' "$M" >/dev/null \
+    || { ok=0; echo "    control: $B3_NEW (written by this sync) has no row"; }
+  [ "$(jq -r --arg k "$B3_GUIDE" '.currency.files | has($k)' "$M")" = false ] \
+    || { ok=0; echo "    the guide the sync left alone has a files{} row"; }
+  [ "$(cat "$B3_P/$B3_GUIDE")" = "# their builders guide" ] || { ok=0; echo "    the kept guide's bytes changed"; }
+  local run; run="$(_b3_plan "$B3_P" "$B3_FW")"
+  if [ -z "$run" ] || [ ! -f "$run/UPDATE-PLAN.md" ]; then
+    ok=0; echo "    --plan staged no run folder"
+  else
+    command grep -qE "^- \(kept\) the framework ships a file of this name; yours is kept: $B3_GUIDE" "$run/UPDATE-PLAN.md" \
+      || { ok=0; echo "    no 'yours is kept' notice for $B3_GUIDE"; }
+  fi
+  [ "$ok" = 1 ] && pass "T-bl393-kept-guide-stays-out: a guide the sync did not write stays out of files{} and keeps its 'yours is kept' notice, while a file it wrote is recorded" \
+    || fail_ "T-bl393-kept-guide-stays-out" "see above"
+  rm -rf "$T"
+}
+
+# ── T-bl393-doc-overwrite-recorded ──────────────────────────────────────────
+# A declared overwrite IS a write by this sync: the guide then holds the
+# framework's bytes, and its row says so.
+t_bl393_doc_overwrite_recorded() {
+  local T="" ok=1; T=$(mktemp -d)
+  _b3_born "$T" || { fail_ "T-bl393-doc-overwrite-recorded" "fixture: could not build the born project"; rm -rf "$T"; return; }
+  local M="$B3_P/.claude/manifest.json"
+  printf '# their builders guide\n' > "$B3_P/$B3_GUIDE"
+  local out rc=0; out=$(_b3_sync "$B3_P" "$B3_FW" --apply-doc-updates overwrite --confirm-doc-overwrite) || rc=$?
+  [ "$rc" = 0 ] || { ok=0; echo "    sync rc=$rc"; }
+  cmp -s "$B3_FW/docs/builders-guide.md" "$B3_P/$B3_GUIDE" || { ok=0; echo "    fixture: the overwrite did not land"; }
+  [ "$(jq -r --arg k "$B3_GUIDE" '.currency.files[$k].sha256 // ""' "$M")" = "$(shasum -a 256 "$B3_P/$B3_GUIDE" | awk '{print $1}')" ] \
+    || { ok=0; echo "    the overwritten guide has no row with its new sha"; }
+  [ "$(jq -r --arg k "$B3_GUIDE" '.currency.files[$k].class // ""' "$M")" = T ] || { ok=0; echo "    the guide's row is not class T"; }
+  [ "$ok" = 1 ] && pass "T-bl393-doc-overwrite-recorded: a declared doc overwrite records the guide's row (class T, the written sha)" \
+    || fail_ "T-bl393-doc-overwrite-recorded" "see above"
+  rm -rf "$T"
+}
+
+# ── T-bl393-precurrency-gets-no-block ───────────────────────────────────────
+t_bl393_precurrency_gets_no_block() {
+  local T="" ok=1; T=$(mktemp -d)
+  local FW="$T/fw" P="$T/proj"; make_fake_framework "$FW"; mk_project "$P" python
+  local out rc=0; out=$(_b3_sync "$P" "$FW") || rc=$?
+  [ "$rc" = 0 ] || { ok=0; echo "    sync rc=$rc"; }
+  echo "$out" | _gq -F "synced $B3_NEW" || { ok=0; echo "    control: the sync wrote nothing"; }
+  [ "$(jq -r 'has("currency")' "$P/.claude/manifest.json")" = false ] \
+    || { ok=0; echo "    a project with no currency block gained one: $(jq -c '.currency | keys' "$P/.claude/manifest.json")"; }
+  [ "$ok" = 1 ] && pass "T-bl393-precurrency-gets-no-block: a sync into a project with no currency block writes its files and no block" \
+    || fail_ "T-bl393-precurrency-gets-no-block" "see above"
+  rm -rf "$T"
+}
+
+# ── T-bl393-second-sync-idempotent ──────────────────────────────────────────
+t_bl393_second_sync_idempotent() {
+  local T="" ok=1; T=$(mktemp -d)
+  _b3_born "$T" || { fail_ "T-bl393-second-sync-idempotent" "fixture: could not build the born project"; rm -rf "$T"; return; }
+  local M="$B3_P/.claude/manifest.json"
+  rm -f "$B3_P/$B3_NEW"
+  jq --arg k "$B3_NEW" 'del(.currency.files[$k])' "$M" > "$T/m" && mv "$T/m" "$M"
+  _b3_sync "$B3_P" "$B3_FW" >/dev/null || { ok=0; echo "    first sync failed"; }
+  jq -e --arg k "$B3_NEW" '.currency.files | has($k)' "$M" >/dev/null || { ok=0; echo "    control: the first sync recorded no row"; }
+  cp "$M" "$T/after1"
+  _b3_sync "$B3_P" "$B3_FW" >/dev/null || { ok=0; echo "    second sync failed"; }
+  cmp -s "$T/after1" "$M" || { ok=0; echo "    the second sync changed the manifest: $(diff "$T/after1" "$M" | head -6 | tr '\n' ' ')"; }
+  local nkeys; nkeys="$(command grep -c "\"$B3_NEW\"" "$M")"
+  [ "$nkeys" = 1 ] || { ok=0; echo "    $B3_NEW is keyed $nkeys time(s) in the manifest, not once"; }
+  [ "$ok" = 1 ] && pass "T-bl393-second-sync-idempotent: a second sync leaves the manifest byte-identical (one row, no churn)" \
+    || fail_ "T-bl393-second-sync-idempotent" "see above"
+  rm -rf "$T"
+}
+
+# ── T-bl393-record-failure-is-loud ──────────────────────────────────────────
+# A hasher that fails leaves the written files unrecorded; the sync must say so
+# and exit non-zero, never print "complete".
+t_bl393_record_failure_is_loud() {
+  local T="" ok=1; T=$(mktemp -d)
+  _b3_born "$T" || { fail_ "T-bl393-record-failure-is-loud" "fixture: could not build the born project"; rm -rf "$T"; return; }
+  local M="$B3_P/.claude/manifest.json" bin="$T/bin" t
+  rm -f "$B3_P/$B3_NEW"
+  jq --arg k "$B3_NEW" 'del(.currency.files[$k])' "$M" > "$T/m" && mv "$T/m" "$M"
+  cp "$M" "$T/before"
+  mkdir -p "$bin"
+  for t in shasum sha256sum; do printf '#!/bin/sh\nexit 3\n' > "$bin/$t"; chmod +x "$bin/$t"; done
+  local out rc=0
+  out=$( cd "$B3_P" && unset GITHUB_BASE_REF; PATH="$bin:$PATH" CDF_HOME="$B3_P/.no-such-cdf" SOIF_NONINTERACTIVE=1 SOIF_FRESHNESS_FETCH=0 \
+      "$B3_FW/scripts/upgrade-project.sh" --sync-framework </dev/null 2>&1 ) || rc=$?
+  [ "$rc" != 0 ] || { ok=0; echo "    sync exited 0 with the record not written"; }
+  echo "$out" | _gq -E '\[FAIL\].*currency\.files' || { ok=0; echo "    no [FAIL] line names currency.files; tail: $(echo "$out" | tail -5 | tr '\n' ' ')"; }
+  echo "$out" | _gq -F "Framework sync complete" && { ok=0; echo "    still prints 'Framework sync complete'"; }
+  [ "$(jq -c '.currency.files' "$T/before")" = "$(jq -c '.currency.files' "$M")" ] || { ok=0; echo "    files{} changed although the record failed"; }
+  [ "$ok" = 1 ] && pass "T-bl393-record-failure-is-loud: a record that cannot be written is a [FAIL] and a non-zero exit, files{} untouched" \
+    || fail_ "T-bl393-record-failure-is-loud" "see above"
+  rm -rf "$T"
+}
+
 # ── TEST REGISTRY + SELECTOR ─────────────────────────────────────────────────
 # The full ordered list. A bare run executes all of them. The guard-coverage
 # harness runs ONE (or a few) by name via BL099_ONLY="t_foo t_bar" so it can neuter
@@ -1861,6 +2060,12 @@ t_mutation_doc_guard_body
 t_mutation_confirm
 t_mutation_apply_status
 t_mutation_write_ok_byteread
+t_bl393_sync_records_new_file
+t_bl393_kept_guide_stays_out
+t_bl393_doc_overwrite_recorded
+t_bl393_precurrency_gets_no_block
+t_bl393_second_sync_idempotent
+t_bl393_record_failure_is_loud
 "
 
 _run_selected() {

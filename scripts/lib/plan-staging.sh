@@ -326,8 +326,8 @@ _soif_plan_derive_items() {
       # copy and leaves it out of files{} (# BL-337-WRITTEN-ONLY), so an add would stage a
       # diff from /dev/null over the owner's file. Say so as a notice instead.
       if [ -e "$proj/$rel" ] || [ -L "$proj/$rel" ]; then                           # BL-365-EXISTING-NOT-ADD
-        # An ordinary --sync-framework writes a newly shipped file without recording it in files{},
-        # so the file may be the framework's own copy: calling that "yours" would be false.
+        # A --sync-framework before `## BL-393:` wrote a newly shipped file without recording it in
+        # files{}, so the file may be the framework's own copy: calling that "yours" would be false.
         if cmp -s "$proj/$rel" "$fw/$src" 2>/dev/null; then
           printf 'kept\tthe project already holds the framework'"'"'s current copy of %s, untracked (not offered as an add)\n' "$rel" >> "$notices"
         else
