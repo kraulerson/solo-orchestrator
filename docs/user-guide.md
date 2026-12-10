@@ -1392,7 +1392,12 @@ command yourself:
 
 - **Vendored scripts + helper libs** — every script `init.sh` ships is compared
   to the framework and re-copied when it drifts (file modes mirrored, so
-  executables stay executable). One line per *changed* file.
+  executables stay executable). One line per *changed* file. A copy you edited
+  — one whose bytes are not the ones the project last received from the
+  framework, or any differing copy when the project has no record to compare
+  with — is first kept as a dated `<file>.bak.<YYYY-MM-DD>` (`.2`, `.3`, … on a
+  second sync the same day), and the line names it; if that backup cannot be
+  written, the script is left as it is, with a `[FAIL]` and a non-zero exit.
 - **Git hooks (ask-first).** The commit-msg TDD gate and the fallback pre-commit
   hook are installed or refreshed **only with your consent**: interactively you
   are prompted per hook; non-interactively nothing is touched unless you pass

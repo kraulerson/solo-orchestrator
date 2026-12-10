@@ -29930,7 +29930,7 @@ assets and `.new` sidecars are not Currency System files and get no row.
 **Logged:** 2026-12-10 (`## BL-393:`'s review)
 **Category:** Defect (data loss, upgrade)
 **Severity:** Medium — an owner's edit to a framework-managed script is lost without a copy or a warning
-**Status:** Open
+**Status:** Closed — fixed 2026-12-10 on branch fix/bl394-sync-backup-edited (`5c8055d2`)
 
 **What.** `_bl099_sync_scripts` copies the framework's script over any project copy that differs, with no backup.
 The freshness check's local-edit item tells the owner the opposite: "local edit to framework-managed file <path> (a
@@ -29941,9 +29941,53 @@ branch (2026-12-10): a project synced once, a line appended to `scripts/check-ph
 
 **Direction (not done here).** Karl's call between: archive-then-replace as the notice promises (a verified dated
 backup before the copy, as the reference-doc overwrite and the tool-matrix update already do), or make the notice say
-"replace" and nothing more.
+"replace" and nothing more. Karl ruled O1 (2026-12-10): archive-then-replace.
 
-## BL-395: a stale `currency.files{}` row an earlier sync left on an enforcement script makes `--plan` refuse on every run
+**Fix.** The predicate is `_bl394_needs_archive`: a project copy that differs from the framework's is kept unless its
+sha equals its `currency.files{}` row, the bytes the project last received (`# BL-394-UNEDITED`; a row's leading `\`
+from before `## BL-363:` is stripped). With no row, no currency block or no hasher it cannot tell an edit from an old
+copy, so it keeps the copy, the conservative reading. That is also the freshness check's own local-edit predicate, so
+the notice's "a sync would archive-and-replace it" is now true for every file it names, unchanged. `_bl099_sync_scripts`
+writes `<file>.bak.<YYYY-MM-DD>`, the name the reference-doc overwrite and the tool-matrix update use, and takes
+`.bak.<YYYY-MM-DD>.2`, `.3`, … when that name exists (`# BL-394-BAK-NO-CLOBBER`). Neither of those two paths has
+collision handling: a second same-day overwrite there replaces the first backup (residual below). The backup is
+verified through `_bl099_write_ok` before the copy (`# BL-394-BAK-VERIFY`); the `[OK]` line names it
+(`# BL-394-SAY-BAK`) and the dry run says one would be kept (`# BL-394-DRYRUN`). A backup that does not land is a
+`[FAIL]` "REFUSING to replace" line, its fragment removed, the copy and its row untouched (`# BL-394-REFUSE-UNTOUCHED`),
+and `DOC_APPLY_FAILED`, so the sync exits 1 (`# BL-394-REFUSE-EXIT`); the summary line now names vendored scripts too.
+The BL-088 source-closure loop in `_run_idempotent_backfill`, which copies its eight scripts first and unconditionally,
+leaves a copy that needs keeping to the script sync on `--sync-framework` (`# BL-394-BACKFILL-DEFER`): all eight are in
+the script sync's set, and the loop runs in a `( cd … )` subshell that cannot set the parent's failure flag, so the
+backup and any refusal happen in the parent shell. A copy equal to its row is still copied by the loop as before.
+Backups get no `.gitignore` line, as the doc and matrix backups get none; the freshness check reads only the rows in
+`currency.files{}` and the BL-393 ledger only the shipped set, so a `.bak` is never reported as a framework file.
+
+Six cases in `tests/test-upgrade-sync-framework.sh` (`t_bl394_*`): an edited script the script sync replaces, and one
+in the source-closure set (`scripts/lib/bypass-audit.sh`), each kept as one verified `.bak` with the owner's bytes, the
+line naming it and the new row recorded (the first also through a dry run that writes nothing); a stale script equal to
+its row replaced with no backup by either writer, and a project with no block keeping the copy; a backup that does not
+land, for both writers (a cp that writes nothing, and one that writes garbage then fails), refusing with `[FAIL]`, rc 1,
+the copy, its row and the directory as they were; a second sync the same day writing `.bak.<date>.2` and keeping the
+first; and `--backfill-only` copying as before. RED against `c018343f`'s code, the five behaviour cases: 0 passed, 5
+failed. GREEN: whole suite 54 passed, 0 failed; `tests/test-bl099-guard-coverage.sh` 53 pinned, 0 failed. Fourteen
+mutations, each in a scratch copy of the tree, each RED, restored byte-identical and GREEN: the loop's hand-on, its
+`cmp`, its `--sync-framework` test, the dry-run line, the archive predicate call, the no-clobber loop, the backup
+check, the failure flag, the refusal's `continue`, the backup line, the missing-file test, the row comparison, the
+fragment removal and the `\` strip.
+
+**Residuals.**
+- The other callers of the backfill (`--backfill-only`, a tier change) still copy the source-closure scripts over an
+  edited copy with no backup, and so do the tier-change helper refresh and the BL-046 helpers install named in
+  `## BL-393:` R3. Their refusal semantics (abort a tier change midway, or continue) need a ruling.
+- An edited `scripts/lib/tdd-classify.sh` is now replaced by the script sync, not the loop, so `## BL-377:`'s
+  re-baseline note does not print for it.
+- The reference-doc overwrite and the tool-matrix update overwrite a same-day `.bak` of theirs.
+- A script whose backup landed but whose copy then failed keeps the existing "it still holds its previous bytes" line,
+  which neither restores from nor names the backup.
+- A stale row of the kind `## BL-395:` describes makes an unedited older copy look edited, so it gets a backup it does
+  not need: an extra file, no loss.
+
+## BL-395: a stale `currency.files{}` row an earlier sync left on an enforcement script makes `--plan` refuse until the script next changes upstream
 
 **Logged:** 2026-12-10 (`## BL-393:`'s confirmation review)
 **Category:** Defect (Currency System, existing projects)
@@ -29954,8 +29998,9 @@ backup before the copy, as the reference-doc overwrite and the tool-matrix updat
 rows. A project that synced a changed enforcement script after its currency birth (for example
 `scripts/run-phase3-validation.sh`, `scripts/check-phase-gate.sh`, `scripts/pre-commit-gate.sh`) therefore holds a row
 whose sha is the old bytes while the disk holds the framework's current bytes. BL-393 records only files a sync changes
-in that run, and a script already equal to the framework is not changed, so no later sync heals the row. `--plan` then
-derives `fw-drift:<that script>`, an I11 item, finds its full diff empty and aborts every run. Measured by the review on
+in that run, and a script already equal to the framework is not changed, so no sync heals the row until the framework
+changes that script again (that sync changes and records it); until then every `--plan` refuses. `--plan` derives
+`fw-drift:<that script>`, an I11 item, finds its full diff empty and aborts. Measured by the review on
 `1c26c5f7` (row set back to the v1 sha): `[OK] all 79 vendored scripts already current.`, then row `5ef6984f4fc1`
 against disk `5a7db15e0dd1`, `plan rc=1`, `plan: ABORT — I11 item produced an EMPTY full diff.`, item
 `fw-drift:scripts/run-phase3-validation.sh`, and `Cause: no arm of _soif_plan_unified_diff /
@@ -29965,4 +30010,30 @@ state shows a false local-edit and drift notice and a hollow `update +0/-0` item
 **Direction (not done here).** A repair that rewrites a row whose sha differs from the disk while the disk equals the
 framework's copy at the pin — the one case where recording is provably safe — or a `--plan` that recognises that
 state and says so with the repair, instead of the misleading cause. Either is a narrow exception to
-`# BL-337-NO-BACKFILL` and needs Karl's ruling.
+`# BL-337-WRITTEN-ONLY` and needs Karl's ruling.
+
+Karl ruled R1 (2026-12-10): the narrow automatic repair.
+
+## BL-396: Generated projects have no durable, ordered build plan
+
+**Logged:** 2026-12-10 (Karl's ruling B1)
+**Category:** Gap (methodology)
+**Severity:** Medium — build order, dependencies, per-feature acceptance and done-status live in the agent's head
+**Status:** Open
+
+**What.** Phase 0 produces the Product Manifesto, whose MVP Cutline is an unordered must-have list, and Phase 1 the
+Project Bible, whose 16 sections say how to build (`docs/builders-guide.md` Step 1.6). The Build Loop says "For each
+feature in the MVP Cutline, execute this cycle. Start with the highest-risk or most foundational feature", so the build
+order, the dependencies between features, each feature's acceptance and which features are done live only in the
+agent's context. The only check is the Context Health Check every 3–4 features ("Ask the agent to summarize: features
+built, features remaining, current data model, known issues"), which compares the agent's memory with the Bible, not
+with a plan. Distinct from `## BL-098:`, whose plans are ephemeral and per work package.
+
+**Direction (design note, not built).** A Phase 1 deliverable — a `BUILD_PLAN.md`, or a Bible section — listing the
+MVP features in build order with their dependencies, each feature's acceptance check (traced to the user journeys and
+data contracts), and a status the Build Loop updates at `feature_recorded`. It is read at every session start; the
+Phase 1→2 gate checks that it exists and covers every MVP Cutline item; the Context Health Check compares the agent's
+summary with the plan instead of trusting memory.
+
+**Open questions for the design.** Where the template lives; the gate's predicate; how a mid-build re-plan is
+recorded; how it interacts with the delta track after v1.0 (`docs/builders-guide.md` Step 4.6).
