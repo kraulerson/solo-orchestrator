@@ -1392,12 +1392,19 @@ command yourself:
 
 - **Vendored scripts + helper libs** — every script `init.sh` ships is compared
   to the framework and re-copied when it drifts (file modes mirrored, so
-  executables stay executable). One line per *changed* file. A copy you edited
-  — one whose bytes are not the ones the project last received from the
-  framework, or any differing copy when the project has no record to compare
-  with — is first kept as a dated `<file>.bak.<YYYY-MM-DD>` (`.2`, `.3`, … on a
-  second sync the same day), and the line names it; if that backup cannot be
-  written, the script is left as it is, with a `[FAIL]` and a non-zero exit.
+  executables stay executable). One line per *changed* file. A vendored script
+  that differs from the framework's is first kept as a dated
+  `<file>.bak.<YYYY-MM-DD>` (`.2`, `.3`, … on a second sync the same day), and
+  the line names it, unless its bytes are ones the framework shipped: the
+  version the project's record says it last received, or any version of that
+  file in the framework clone's git history. If the sync cannot read that
+  history (not a git checkout, or a shallow clone), it keeps the copy. If the
+  backup cannot be written, the script is left as it is, with a `[FAIL]` and a
+  non-zero exit. The freshness check's "local edit … a sync would
+  archive-and-replace it" has two exceptions: a script already equal to the
+  framework's copy, whose record is out of date, is left alone (nothing to
+  replace), and a reference doc is replaced only when you declare an overwrite
+  (below).
 - **Git hooks (ask-first).** The commit-msg TDD gate and the fallback pre-commit
   hook are installed or refreshed **only with your consent**: interactively you
   are prompted per hook; non-interactively nothing is touched unless you pass
