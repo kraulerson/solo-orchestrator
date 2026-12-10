@@ -1919,7 +1919,7 @@ _bl393_record_currency() {
   n="$(soif_currency_record_written "$mf" "$ORCHESTRATOR_ROOT/init.sh" "$ORCHESTRATOR_ROOT" "$PROJECT_ROOT" "$SYNC_WRITTEN")" || rc=$?
   SYNC_WRITTEN=""
   if [ "$rc" -ne 0 ]; then
-    print_fail "  FAILED to record the files this sync wrote in .claude/manifest.json's currency.files{} (see the message above). They are synced, but the record does not describe them: a newly shipped file is untracked, so the freshness check does not watch it and --plan lists it as an untracked copy; a refreshed file keeps its old sha, so the freshness check reports a local edit and framework drift for it, and --plan refuses to stage when that file is a gate script or hook. Re-running the sync does not repair it, because the sync rewrites only files that differ from the framework and these now match; no command records them today."
+    print_fail "  FAILED to record the files this sync wrote in .claude/manifest.json's currency.files{} (see the message above). They are synced, but the record does not describe them: a newly shipped file is untracked, so the freshness check does not watch it and --plan lists it as an untracked copy; a refreshed file keeps its old sha, so the freshness check reports a local edit and framework drift for it, and --plan refuses to stage when that file is an enforcement script or hook. Re-running the sync does not repair it, because the sync rewrites only files that differ from the framework and these now match; no command records them today."
     CURRENCY_RECORD_FAILED=true   # BL-393-SYNC-RECORD-FAIL
     return 0
   fi
