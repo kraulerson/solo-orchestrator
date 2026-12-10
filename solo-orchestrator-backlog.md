@@ -29888,7 +29888,8 @@ a removed `scripts/lib/lock.sh`) is recorded and `--plan` exits 0 staging none o
 leaves an edited script's row alone; a kept guide stays out and keeps its "yours is kept" notice; a declared overwrite
 records the guide; a project with no block gains none; a second sync leaves the manifest byte-identical; a failing
 hasher is a `[FAIL]` and rc 1. RED against `f820c2eb`'s code: 1 passed, 5 failed (the first six cases); against
-`8e4821db`'s: 5 passed, 2 failed (`--plan rc=1: plan: ABORT — I11 item produced an EMPTY full diff`). GREEN: 8/0,
+`8e4821db`'s, all eight cases: 6 passed, 2 failed (`--plan rc=1: plan: ABORT — I11 item produced an EMPTY full
+diff`). GREEN: 8/0,
 whole suite 48/0. Eleven mutations, each in a scratch copy of the tree, each RED: the before snapshot, the changed
 check, the script append, the candidate cut, both record calls, the block guard, the replace order (existing rows
 win), the doc append, the failure flag and the failure exit.
@@ -29917,6 +29918,12 @@ assets and `.new` sidecars are not Currency System files and get no row.
   they go stale the same way.
 - Emptying the ledger after each record call has no case: without it the pin-step call records the script rows a
   second time, with identical values.
+- S2 (confirmation review): a reference doc overwritten at an interactive prompt is recorded only at the pin step, so
+  Ctrl-C at a later doc or tool-matrix prompt leaves it unrecorded, and a re-run calls it up to date. The effect is a
+  stale class-T row (a false local-edit and drift notice, a hollow `update` item); not an I11 path, so `--plan` does
+  not refuse. Smallest fix: record right after each overwrite in `_bl099_doc_apply`.
+- S1 (confirmation review): a stale row an earlier sync left on an enforcement script is never healed and makes
+  `--plan` refuse on every run — filed as `## BL-395:`.
 
 ## BL-394: `--sync-framework` overwrites a locally edited framework script with no backup it promised
 
@@ -29935,3 +29942,27 @@ branch (2026-12-10): a project synced once, a line appended to `scripts/check-ph
 **Direction (not done here).** Karl's call between: archive-then-replace as the notice promises (a verified dated
 backup before the copy, as the reference-doc overwrite and the tool-matrix update already do), or make the notice say
 "replace" and nothing more.
+
+## BL-395: a stale `currency.files{}` row an earlier sync left on an enforcement script makes `--plan` refuse on every run
+
+**Logged:** 2026-12-10 (`## BL-393:`'s confirmation review)
+**Category:** Defect (Currency System, existing projects)
+**Severity:** Medium — `--plan` cannot stage anything in an affected project, with a cause that points the wrong way
+**Status:** Open
+
+**What.** Before `## BL-393:`, `--sync-framework` refreshed shipped scripts without updating their `currency.files{}`
+rows. A project that synced a changed enforcement script after its currency birth (for example
+`scripts/run-phase3-validation.sh`, `scripts/check-phase-gate.sh`, `scripts/pre-commit-gate.sh`) therefore holds a row
+whose sha is the old bytes while the disk holds the framework's current bytes. BL-393 records only files a sync changes
+in that run, and a script already equal to the framework is not changed, so no later sync heals the row. `--plan` then
+derives `fw-drift:<that script>`, an I11 item, finds its full diff empty and aborts every run. Measured by the review on
+`1c26c5f7` (row set back to the v1 sha): `[OK] all 79 vendored scripts already current.`, then row `5ef6984f4fc1`
+against disk `5a7db15e0dd1`, `plan rc=1`, `plan: ABORT — I11 item produced an EMPTY full diff.`, item
+`fw-drift:scripts/run-phase3-validation.sh`, and `Cause: no arm of _soif_plan_unified_diff /
+_soif_plan_hook_full_diff` — the cause names a missing diff arm, not the stale row. A non-I11 file in the same
+state shows a false local-edit and drift notice and a hollow `update +0/-0` item instead.
+
+**Direction (not done here).** A repair that rewrites a row whose sha differs from the disk while the disk equals the
+framework's copy at the pin — the one case where recording is provably safe — or a `--plan` that recognises that
+state and says so with the repair, instead of the misleading cause. Either is a narrow exception to
+`# BL-337-NO-BACKFILL` and needs Karl's ruling.
