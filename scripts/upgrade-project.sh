@@ -662,6 +662,19 @@ if [ "$BACKFILL_ONLY" != true ]; then _bl015_sentinel_guard; fi
 # exact point; the sentinel-block suite proves byte-compat) so the
 # --sync-framework path can invoke it AFTER its guards + source-check instead of
 # before them.
+#
+# _bl377_rebaseline_note — `## BL-377:`'s note, printed by whichever step
+# replaced scripts/lib/tdd-classify.sh while a .claude/test-debt.json exists:
+# the BL-088 loop below, or (`## BL-394:`) the script sync when the loop left
+# an edited classifier to it (# BL-394-REBASELINE-SYNC). Defined here, before
+# the backfill's first call.
+_bl377_rebaseline_note() {
+  print_warn "scripts/lib/tdd-classify.sh changed with this upgrade: the test-file classifier is no longer the one .claude/test-debt.json was written with (BL-377)."
+  print_warn "  That baseline may list test files as untested implementation, and \"a file in it that you change has to leave it\" then applies to test files."
+  print_warn "  This upgrade never re-baselines. To re-census through the classifier it just installed (the rewrite keeps the ledger's audit row), run from this project's folder:"
+  print_warn "    bash \"$SCRIPT_DIR/lib/adopt/adopt-test-debt.sh\" --write --root ."   # lint-module-dependencies: allow operator-facing prose, the re-baseline command the BL-377 note prints; core sources and runs nothing from the adoption module here
+}
+
 _run_idempotent_backfill() {
 # BL-177-BACKFILL-GUARD — structural, whatever the caller: no project root, or
 # a root with neither project marker, and the backfill writes nothing. Before
@@ -1052,7 +1065,7 @@ _run_idempotent_backfill() {
       # it cannot; every script in this list is in the set the script sync copies.
       # Other callers of this backfill copy it as before (`## BL-394:` residual).
       if [ "$SYNC_FRAMEWORK" = true ] && ! cmp -s "$_bl088_src" "$_bl088_dst" 2>/dev/null \
-         && _bl394_needs_archive "scripts/$_bl088_rel" "$_bl088_dst"; then
+         && _bl394_needs_archive "scripts/$_bl088_rel" "$PROJECT_ROOT/$_bl088_dst"; then
         continue   # BL-394-BACKFILL-DEFER
       fi
       # `## BL-377:` fix bullet 4, option A (Karl, 2026-12-01). This copy can
@@ -1073,10 +1086,7 @@ _run_idempotent_backfill() {
       esac
       print_ok "scripts/$_bl088_rel backfilled (BL-088 source-closure)"
       if [ "$_bl088_classifier_changed" -eq 1 ] && [ -f .claude/test-debt.json ]; then   # BL-377-REBASELINE-TESTDEBT
-        print_warn "scripts/lib/tdd-classify.sh changed with this upgrade: the test-file classifier is no longer the one .claude/test-debt.json was written with (BL-377)."
-        print_warn "  That baseline may list test files as untested implementation, and \"a file in it that you change has to leave it\" then applies to test files."
-        print_warn "  This upgrade never re-baselines. To re-census through the classifier it just installed (the rewrite keeps the ledger's audit row), run from this project's folder:"
-        print_warn "    bash \"$SCRIPT_DIR/lib/adopt/adopt-test-debt.sh\" --write --root ."   # lint-module-dependencies: allow operator-facing prose, the re-baseline command the BL-377 note prints; core sources and runs nothing from the adoption module here
+        _bl377_rebaseline_note
       fi
     done
     unset _bl088_rel _bl088_src _bl088_dst _bl088_list _bl088_classifier_changed
@@ -1211,13 +1221,16 @@ _bl099_replace_region() {
 }
 
 # _bl394_needs_archive <rel> <dst> — `## BL-394:` rc 0 iff the project's copy
-# <dst> of the shipped script <rel> must be kept before a sync replaces it with
-# the framework's (callers have already found the two differ). Karl's ruling O1
-# (2026-12-10): keep a copy that differs from the framework AND from what the
-# project last received. What it received is its currency.files{} row: a copy
-# whose sha equals the row is the framework's own earlier bytes and is replaced
-# with no backup. With no row to compare with (no currency block, an untracked
-# file) or no sha to compare (no hasher), it cannot tell, and keeps the copy.
+# <dst> (an ABSOLUTE path) of the shipped script <rel> must be kept before a sync
+# replaces it with the framework's (callers have already found the two differ).
+# Karl's ruling O1 (2026-12-10): keep an edited copy. A copy is not an edit when
+# its sha equals its currency.files{} row (what the project last received), or
+# when its bytes are a version of <rel> the framework itself shipped
+# (_bl333_matrix_in_history rc 0; the bytes decide, R-BL333-10) — so a project
+# with no currency block, whose scripts never get rows, is not backed up on
+# every sync. Otherwise (bytes the framework never shipped, or no history this
+# sync can read: rc 1, 2 or 3) it keeps the copy. The history lookup runs git -C
+# in the framework, where a relative <dst> would name the framework's own file.
 # Needs lib/currency-manifest.sh, which only --sync-framework sources.
 _bl394_needs_archive() {
   local rel="$1" dst="$2" row="" disk=""
@@ -1226,6 +1239,7 @@ _bl394_needs_archive() {
   row="${row#\\}"   # a row stamped before `## BL-363:` can carry shasum's `\` prefix
   disk="$(soif_currency_sha256 "$dst")" || disk=""
   if [ -n "$row" ] && [ "$row" = "$disk" ]; then return 1; fi   # BL-394-UNEDITED
+  if _bl333_matrix_in_history "$rel" "$dst" >/dev/null; then return 1; fi   # BL-394-SHIPPED-BYTES
   return 0
 }
 
@@ -1291,6 +1305,7 @@ _bl099_sync_scripts() {
     _bl099_mirror_mode "$src" "$dst" || print_warn "  (could not mirror the file mode onto $rel — contents are correct)"
     if [ -n "$bak" ]; then print_ok "  synced $rel (the copy it replaced is kept as ${bak#"$PROJECT_ROOT"/})"   # BL-394-SAY-BAK
     else print_ok "  synced $rel"; fi
+    if [ "$rel" = "scripts/lib/tdd-classify.sh" ] && [ -f "$PROJECT_ROOT/.claude/test-debt.json" ]; then _bl377_rebaseline_note; fi   # BL-394-REBASELINE-SYNC
   done <<EOF
 $shipped
 EOF
@@ -1298,6 +1313,8 @@ EOF
     print_ok "  all $total vendored scripts already current."
   elif [ "$DRY_RUN" = true ]; then
     print_info "  $changed of $total vendored scripts would be synced."
+  elif [ "$synced" -lt "$changed" ]; then
+    print_warn "  $synced of $total vendored scripts synced ($((changed - synced)) not applied — see the REFUSING / FAILED lines above)."   # BL-394-SUMMARY-WARN
   else
     print_ok "  $synced of $total vendored scripts synced."
   fi

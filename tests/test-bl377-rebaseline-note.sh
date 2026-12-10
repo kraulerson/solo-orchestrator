@@ -33,12 +33,16 @@
 #       and its timing are unchanged), no note
 #   D1  stale classifier + ledger, the FULL path (--to-private-poc): the note
 #       is printed there too — one code site serves both entry paths
+#   E1  stale classifier + ledger, --sync-framework (`## BL-394:`): the loop
+#       leaves it to the script sync, which keeps a .bak, replaces it, and
+#       prints the note once (# BL-394-REBASELINE-SYNC)
+#   E2  the same, NO ledger: replaced after a backup, no note
 #   M1  mutation proof: drop the `# BL-377-REBASELINE-NOTE` line in a copy of
 #       scripts/ → the A1 shape prints no note (A1 would be red)
 #   M2  mutation proof: invert the ledger-presence test on the
 #       `# BL-377-REBASELINE-TESTDEBT` line → the B1 shape (no ledger) prints
 #       the note and the A1 shape does not (B1 would be red)
-# Every case first requires the `[OK] scripts/lib/tdd-classify.sh backfilled`
+# Every A–D case first requires the `[OK] scripts/lib/tdd-classify.sh backfilled`
 # line, so "no note" is never a run that skipped the block (`## BL-147:`), and
 # every case asserts the remedy exists at the path the note would print
 # (<script dir>/lib/adopt/adopt-test-debt.sh) — a pointer to a missing file
@@ -211,6 +215,31 @@ check_note c1 "C1 classifier already identical + ledger: backfilled, no note" \
   "$SCRIPT" current yes no  --backfill-only
 check_note d1 "D1 stale classifier + ledger, the full path (--to-private-poc): note printed there too" \
   "$SCRIPT" stale   yes yes --to-private-poc
+
+# `## BL-394:` on --sync-framework the BL-088 loop leaves a classifier that must be
+# kept first (here the stand-in, bytes the framework never shipped) to the script
+# sync, which replaces it after a dated .bak — and must print the same note.
+# check_sync_note <tag> <label> <ledger: yes|no> <expect: yes|no>
+SYNC_LINE='synced scripts/lib/tdd-classify.sh (the copy it replaced is kept as scripts/lib/tdd-classify.sh.bak.'
+check_sync_note() {
+  local tag="$1" label="$2" ledger="$3" expect="$4" dir="$WORK/$1" bad=""
+  make_project "$dir" stale "$ledger" || { fail_ "$label" "fixture build failed"; return; }
+  run_upgrade "$SCRIPT" "$dir" --sync-framework > "$dir.out"
+  if ! grep -qF -- "$SYNC_LINE" "$dir.out"; then
+    fail_ "$label" "the script sync never replaced tdd-classify.sh after a backup (rc=$RUN_RC); tail:
+$(grep -F -e 'tdd-classify' -e '[FAIL]' "$dir.out" | head -6)"
+    return
+  fi
+  case "$expect" in
+    yes) grep -qF -- "$NOTE_HEAD" "$dir.out" || bad="$bad [no note headline]"
+         grep -qF -- "$(expected_cmd "$SCRIPT")" "$dir.out" || bad="$bad [command absent or not the real path]" ;;
+    no)  grep -qF -- "$NOTE_HEAD" "$dir.out" && bad="$bad [note headline printed]" ;;
+  esac
+  [ "$(grep -cF -- "$NOTE_HEAD" "$dir.out")" -le 1 ] || bad="$bad [note printed more than once]"
+  if [ -n "$bad" ]; then fail_ "$label" "expected note=$expect (rc=$RUN_RC):$bad"; else pass "$label (note=$expect, rc=$RUN_RC)"; fi
+}
+check_sync_note e1 "E1 edited classifier + ledger, --sync-framework: the script sync replaces it after a backup and prints the note" yes yes
+check_sync_note e2 "E2 edited classifier, no ledger, --sync-framework: replaced after a backup, no note" no no
 
 echo "--- mutation proofs (each mutant on a copy of scripts/, found by marker, asserted landed) ---"
 MUT1="$(mutant_tree m1)"

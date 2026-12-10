@@ -2104,6 +2104,8 @@ t_bl394_edited_script_archived() {
   local M="$B3_P/.claude/manifest.json" r="scripts/check-phase-gate.sh"
   printf '\n# owner edit (BL-394)\n' >> "$B3_P/$r"
   cp "$B3_P/$r" "$T/edited"
+  # An unedited stale script that sorts after it: its line must not inherit the backup.
+  printf '#!/usr/bin/env bash\necho OLD-RESUME\n' > "$B3_P/$B3_STALE"; _b3_set_row "$T" "$B3_STALE"
   local dout=""; dout=$(_b3_sync "$B3_P" "$B3_FW" --dry-run)
   echo "$dout" | _gq -F "[would sync] $r (drift; the copy it replaces would be kept as a dated $r.bak.<YYYY-MM-DD>)" \
     || { ok=0; echo "    the dry run does not say the copy would be kept: $(echo "$dout" | command grep -F "$r" | head -2 | tr '\n' ' ')"; }
@@ -2116,6 +2118,8 @@ t_bl394_edited_script_archived() {
     || { ok=0; echo "    no line names the backup: $(echo "$out" | command grep -F "$r" | head -2 | tr '\n' ' ')"; }
   [ "$(jq -r --arg k "$r" '.currency.files[$k].sha256 // ""' "$M")" = "$(_b4_sha "$B3_FW/$r")" ] \
     || { ok=0; echo "    $r's row does not hold the bytes the sync wrote"; }
+  echo "$out" | _gq -E "\[OK\] +synced $B3_STALE\$" \
+    || { ok=0; echo "    the later, unedited $B3_STALE's line is not exactly 'synced $B3_STALE': $(echo "$out" | command grep -F "synced $B3_STALE" | tr '\n' ' ')"; }
   [ "$ok" = 1 ] && pass "T-bl394-edited-script-archived: an edited script the script sync replaces is kept as a verified dated .bak, the line names it, the dry run says so and writes none, and the new row is recorded" \
     || fail_ "T-bl394-edited-script-archived" "see above"
   rm -rf "$T"
@@ -2165,6 +2169,9 @@ t_bl394_unedited_stale_not_archived() {
     cmp -s "$B3_FW/$r" "$B3_P/$r" || { ok=0; echo "    fixture: $r was not replaced"; }
     [ -z "$(_b4_baks "$B3_P" "$r")" ] || { ok=0; echo "    an unedited $r was backed up: $(_b4_baks "$B3_P" "$r" | tr '\n' ' ')"; }
   done
+  # The source-closure loop itself replaced the unedited gate script (it was not handed on).
+  echo "$out" | _gq -F "$gate backfilled (BL-088 source-closure)" \
+    || { ok=0; echo "    the loop did not replace the unedited $gate itself"; }
   # No row to compare with: the conservative reading keeps the copy.
   local FW="$T/fw0" P="$T/proj0"; make_fake_framework "$FW"; mk_project "$P" python
   _b3_sync "$P" "$FW" >/dev/null || { ok=0; echo "    precurrency: first sync failed"; }
@@ -2175,6 +2182,58 @@ t_bl394_unedited_stale_not_archived() {
     || { ok=0; echo "    precurrency: the loop no longer rewrites a source-closure script that is already current"; }
   [ "$ok" = 1 ] && pass "T-bl394-unedited-stale-not-archived: a script equal to its recorded row is replaced with no backup by either writer; with no row the replaced copy is kept" \
     || fail_ "T-bl394-unedited-stale-not-archived" "see above"
+  rm -rf "$T"
+}
+
+# _b4_fw_change <fw> <tag> — commit a change to a script each writer copies.
+_b4_fw_change() {
+  local f=""
+  for f in scripts/check-phase-gate.sh scripts/lib/bypass-audit.sh; do printf '\n# framework change %s\n' "$2" >> "$1/$f"; done
+  ( cd "$1" && unset GITHUB_BASE_REF && git commit -qam "framework change $2" ) >/dev/null 2>&1
+}
+
+# _b4_all_baks <proj> — every backup under scripts/, one per line.
+_b4_all_baks() { ( cd "$1" && find scripts -name '*.bak.*' 2>/dev/null | LC_ALL=C sort ) || true; }
+
+# ── T-bl394-no-block-no-recurring-backups ───────────────────────────────────
+# A project with no currency block never gains one (`# BL-393-SYNC-NO-BLOCK`), so
+# its scripts have no rows. Their bytes are versions the framework shipped, which
+# its history shows: no backup, sync after sync (R-BL333-10, the bytes decide).
+t_bl394_no_block_no_recurring_backups() {
+  local T="" ok=1 n=""; T=$(mktemp -d)
+  local FW="$T/fw" P="$T/proj"; make_fake_framework "$FW"; mk_project "$P" python
+  _b3_sync "$P" "$FW" >/dev/null || { ok=0; echo "    first sync failed"; }
+  for n in 1 2; do
+    _b4_fw_change "$FW" "$n"
+    _b3_sync "$P" "$FW" >/dev/null || { ok=0; echo "    sync after framework change $n failed"; }
+    cmp -s "$FW/scripts/check-phase-gate.sh" "$P/scripts/check-phase-gate.sh" && cmp -s "$FW/scripts/lib/bypass-audit.sh" "$P/scripts/lib/bypass-audit.sh" \
+      || { ok=0; echo "    fixture: framework change $n did not reach the project"; }
+    [ -z "$(_b4_all_baks "$P")" ] || { ok=0; echo "    after framework change $n the untouched project has backups: $(_b4_all_baks "$P" | tr '\n' ' ')"; }
+  done
+  [ "$ok" = 1 ] && pass "T-bl394-no-block-no-recurring-backups: a project with no currency block, synced across two framework changes, gets no backup" \
+    || fail_ "T-bl394-no-block-no-recurring-backups" "see above"
+  rm -rf "$T"
+}
+
+# ── T-bl394-shipped-version-not-archived ────────────────────────────────────
+# A copy holding an OLDER version the framework shipped, with a row that does not
+# match it (stale), is not an edit: replaced with no backup, by both writers.
+t_bl394_shipped_version_not_archived() {
+  local T="" ok=1 r=""; T=$(mktemp -d)
+  _b3_born "$T" || { fail_ "T-bl394-shipped-version-not-archived" "fixture: could not build the born project"; rm -rf "$T"; return; }
+  local M="$B3_P/.claude/manifest.json"
+  _b4_fw_change "$B3_FW" 1
+  for r in scripts/check-phase-gate.sh scripts/lib/bypass-audit.sh; do
+    jq --arg k "$r" '.currency.files[$k].sha256 = "0000000000000000000000000000000000000000000000000000000000000000"' "$M" > "$T/m" && mv "$T/m" "$M"
+  done
+  local out rc=0; out=$(_b3_sync "$B3_P" "$B3_FW") || rc=$?
+  [ "$rc" = 0 ] || { ok=0; echo "    sync rc=$rc; tail: $(echo "$out" | tail -4 | tr '\n' ' ')"; }
+  for r in scripts/check-phase-gate.sh scripts/lib/bypass-audit.sh; do
+    cmp -s "$B3_FW/$r" "$B3_P/$r" || { ok=0; echo "    fixture: $r was not replaced"; }
+    [ -z "$(_b4_baks "$B3_P" "$r")" ] || { ok=0; echo "    $r, an older shipped version, was backed up: $(_b4_baks "$B3_P" "$r" | tr '\n' ' ')"; }
+  done
+  [ "$ok" = 1 ] && pass "T-bl394-shipped-version-not-archived: an older shipped version under a stale row is replaced with no backup, by both writers" \
+    || fail_ "T-bl394-shipped-version-not-archived" "see above"
   rm -rf "$T"
 }
 
@@ -2202,6 +2261,8 @@ t_bl394_backup_failure_refuses() {
     [ "$rc" != 0 ] || { ok=0; echo "    $r: sync exited 0 although the backup did not land"; }
     echo "$out" | _gq -E "\[FAIL\].*REFUSING to replace $r" || { ok=0; echo "    $r: no [FAIL] REFUSING line; tail: $(echo "$out" | tail -4 | tr '\n' ' ')"; }
     echo "$out" | _gq -E "\[OK\].*synced $r" && { ok=0; echo "    $r: still printed [OK] synced"; }
+    echo "$out" | _gq -E "\[WARN\] +0 of [0-9]+ vendored scripts synced \(1 not applied" \
+      || { ok=0; echo "    $r: the summary does not warn that 1 was not applied: $(echo "$out" | command grep -F 'vendored scripts' | tr '\n' ' ')"; }
     echo "$out" | _gq -F "Framework sync complete" && { ok=0; echo "    $r: still prints 'Framework sync complete'"; }
     [ "$(_md5file "$B3_P/$r")" = "$pre" ] || { ok=0; echo "    $r: the edited copy was replaced although its backup did not land"; }
     [ "$(jq -c --arg k "$r" '.currency.files[$k]' "$M")" = "$row" ] || { ok=0; echo "    $r: its row changed"; }
@@ -2311,6 +2372,8 @@ t_bl393_record_failure_is_loud
 t_bl394_edited_script_archived
 t_bl394_backfill_edited_archived
 t_bl394_unedited_stale_not_archived
+t_bl394_no_block_no_recurring_backups
+t_bl394_shipped_version_not_archived
 t_bl394_backup_failure_refuses
 t_bl394_backfill_only_unchanged
 t_bl394_same_day_no_clobber
