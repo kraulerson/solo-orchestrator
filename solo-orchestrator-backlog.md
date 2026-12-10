@@ -28493,8 +28493,8 @@ because an ordinary `--sync-framework` writes a newly shipped file without recor
 (`## BL-393:`) and "yours is kept" would call the framework's own copy the owner's; a differing file keeps the "yours
 is kept" text. `t_untracked_identical_file_is_notice_not_add` pins the first branch (RED 27/1 before, 28/0 after).
 `t_dangling_symlink_is_notice_not_add` pins the `-L` half of the existence check: dropping it gave 27/1, restored
-gave 28/0. Since `## BL-393:` a sync records the files it writes, so the identical-copy notice is left for files an
-earlier sync wrote unrecorded.
+gave 28/0. Since `## BL-393:` a sync records the Currency System files it changes, so the identical-copy notice is
+left for files an earlier sync, or another upgrade path (`## BL-393:`'s residuals), wrote without recording.
 
 **Residuals.**
 - The sibling `# BL-109-MISSING` arm in `scripts/lib/freshness-detect.sh` (`if [ ! -f "$proj/$rel" ]`) still stages an
@@ -29846,7 +29846,7 @@ left and no `reason=stragglers` line.
 **Logged:** 2026-12-08 (`## BL-365:`'s review)
 **Category:** Defect (Currency System)
 **Severity:** Low — nothing is overwritten or lost; the project's Currency System record is incomplete
-**Status:** Closed — fixed 2026-12-10 on branch fix/bl393-sync-records-currency (`824f194c`)
+**Status:** Closed — fixed 2026-12-10 on branch fix/bl393-sync-records-currency (`824f194c`, review round `8aefcc35`)
 
 **What.** After an ordinary `upgrade-project.sh --sync-framework`, a newly shipped framework file (for example a new
 `scripts/*.sh`, copied by `_bl099_sync_scripts`) is on disk, byte-identical to upstream, and is not in
@@ -29860,29 +29860,78 @@ current copy of <path>, untracked"), and the freshness check never tracks it for
 `# BL-337-WRITTEN-ONLY` (adoption records only what its own run wrote). Pin it with a case that syncs a newly shipped
 file and reads the manifest row back.
 
-**Fix.** The sync keeps a ledger of the paths it wrote: each vendored script `_bl099_sync_scripts` copied
-(`# BL-393-SYNC-LEDGER-SCRIPT`) and each reference doc `_bl099_doc_apply` overwrote on a declared
-`--apply-doc-updates overwrite` (`# BL-393-SYNC-LEDGER-DOC`). In the pin step, before the pin is stamped,
-`_bl393_record_currency` (`# BL-393-SYNC-RECORD`) passes the ledger to `soif_currency_record_written`
-(`scripts/lib/currency-manifest.sh`). That builds the birth writer's rows, `_soif_currency_mt_files_tsv` folded by
-`_soif_currency_files_json` (now shared with `soif_currency_block`), so a row is `{sha256, mode, class, state:
-"current"}` with class M for a script and T for a reference doc, as init.sh and adoption record them. It keeps only
-the ledger's paths (`# BL-393-SYNC-WRITTEN-ONLY`), so a guide the sync left alone stays out of files{}; a row replaces
-any row the path had (`# BL-393-SYNC-ROW-REPLACES`), so a refreshed tracked file's sha is the bytes just written and
-the freshness check no longer reports the sync's own write as a local edit and as framework drift; and a read-back
-checks every row landed. The rows hash the bytes on disk, which each write verified equal to the framework's working
-tree, the tree the pin names (HEAD, `-dirty` when that tree has changes). A manifest with no `currency` block is left
-alone (`# BL-393-SYNC-NO-BLOCK`): the block is written once, at a birth. A record that fails is a `[FAIL]` line and a
-non-zero exit (`# BL-393-SYNC-RECORD-FAIL`, `# BL-393-SYNC-RECORD-EXIT`); a dry run records nothing and says so.
-Six cases in `tests/test-upgrade-sync-framework.sh` (`t_bl393_*`): a newly shipped script gets the birth writer's row
-with the sha at the pin, a refreshed row moves to the new bytes, and `--plan` names neither; a kept guide stays out
-and keeps its "yours is kept" notice; a declared overwrite records the guide; a project with no block gains none; a
-second sync leaves the manifest byte-identical; a failing hasher is a `[FAIL]` and rc 1. RED against `f820c2eb`'s
-code: 1 passed, 5 failed; GREEN: 6/0, whole suite 46/0. Eight mutations, each in a scratch copy of the tree, each
-RED: the block guard, the filter, the replace order (existing rows win), both ledger appends, the call site, the
-failure flag and the failure exit.
+**Fix.** The sync keeps a ledger of the Currency System files it changed, in two parts. Scripts are found by
+comparison, because two steps copy them: the shipped scripts that are absent or differ from the framework before the
+backfill runs (`# BL-393-SYNC-LEDGER-BEFORE`) and match it after `_bl099_sync_scripts` (`# BL-393-SYNC-LEDGER-CHANGED`,
+`# BL-393-SYNC-LEDGER-SCRIPT`), whether the BL-088 source-closure loop in `_run_idempotent_backfill` or the script
+sync copied them. Reference docs are added when `_bl099_doc_apply` overwrites one on a declared `--apply-doc-updates
+overwrite` (`# BL-393-SYNC-LEDGER-DOC`). `_bl393_record_currency` records the scripts right after the script sync,
+before any step that can prompt (`# BL-393-SYNC-RECORD-SCRIPTS`), and the doc writes in the pin step
+(`# BL-393-SYNC-RECORD`); each call empties the ledger. It calls `soif_currency_record_written`
+(`scripts/lib/currency-manifest.sh`), which builds the birth writer's rows: `_soif_currency_mt_files_tsv`, its
+candidates cut to the ledger before hashing (`# BL-393-SYNC-WRITTEN-ONLY`), folded by `_soif_currency_files_json` (now
+shared with `soif_currency_block`). A row is `{sha256, mode, class, state: "current"}`, class M for a script and T for
+a reference doc, as init.sh and adoption record them. A guide the sync left alone stays out of files{}. A row replaces
+any row the path had (`# BL-393-SYNC-ROW-REPLACES`), so for every file the sync changed the recorded sha is the bytes
+it wrote, and the freshness check no longer reports that write as a local edit and framework drift; a read-back checks
+every row landed. The rows hash the bytes on disk, which equal the framework's working tree when written. The pin
+names that tree's HEAD with `-dirty` only for changes to tracked files, so a file untracked in the framework clone
+(say under the glob-shipped `scripts/host-drivers/`) is copied and recorded under a pin that reads clean. A manifest
+with no `currency` block is left alone (`# BL-393-SYNC-NO-BLOCK`): the block is written once, at a birth. A record
+that fails is a `[FAIL]` line and a non-zero exit (`# BL-393-SYNC-RECORD-FAIL`, `# BL-393-SYNC-RECORD-EXIT`); its text
+says what the gap costs and that a re-run does not repair it. A dry run records nothing and says so.
 
-**Out of scope.** Files an earlier sync wrote unrecorded are not backfilled: a sync records only what it writes, and
-a byte-identical file is not written, so they keep `## BL-365:`'s identical-copy `kept` notice. The tool matrix
-(`templates/tool-matrix/`), hooks, the Guardrails assets and `.new` sidecars are not Currency System files and get no
-row. The read-back receipt has no case of its own; it fired under the replace-order mutation.
+Eight cases in `tests/test-upgrade-sync-framework.sh` (`t_bl393_*`): a newly shipped script gets the birth writer's
+row with the sha at the pin, recorded before the first hook step, a refreshed row moves to the new bytes, and `--plan`
+names neither; the source-closure set (a stale `scripts/run-phase3-validation.sh` and `scripts/lib/bypass-audit.sh`,
+a removed `scripts/lib/lock.sh`) is recorded and `--plan` exits 0 staging none of it; a refresh that did not land
+leaves an edited script's row alone; a kept guide stays out and keeps its "yours is kept" notice; a declared overwrite
+records the guide; a project with no block gains none; a second sync leaves the manifest byte-identical; a failing
+hasher is a `[FAIL]` and rc 1. RED against `f820c2eb`'s code: 1 passed, 5 failed (the first six cases); against
+`8e4821db`'s: 5 passed, 2 failed (`--plan rc=1: plan: ABORT — I11 item produced an EMPTY full diff`). GREEN: 8/0,
+whole suite 48/0. Eleven mutations, each in a scratch copy of the tree, each RED: the before snapshot, the changed
+check, the script append, the candidate cut, both record calls, the block guard, the replace order (existing rows
+win), the doc append, the failure flag and the failure exit.
+
+**Review round (2026-12-10, `8aefcc35`).** The first build recorded only what `_bl099_sync_scripts` copied. The
+source-closure loop copies eight shipped scripts (`scripts/lib/{tdd-classify,phase2-state,cdf-refresh,guardrails,
+bypass-audit,bypass-patterns,lock}.sh`, `scripts/run-phase3-validation.sh`) first, unconditionally, so the script
+sync found them current: their rows stayed stale or absent, the freshness check reported a local edit, and `--plan`
+aborted on `run-phase3-validation.sh` with no later sync able to repair it (measured in the review). The record also
+ran only at the end, so an interrupt at a hook or doc prompt left the scripts unrecorded; and the record hashed the
+whole shipped set to keep a few rows.
+
+**Out of scope.** Files an earlier sync changed without recording are not backfilled: a sync records only files it
+changes in that run, and a shipped script already identical to the framework is not changed (the source-closure loop
+rewrites its eight with the same bytes, which the comparison does not count). Those keep `## BL-365:`'s
+identical-copy `kept` notice, or a stale row. The tool matrix (`templates/tool-matrix/`), hooks, the Guardrails
+assets and `.new` sidecars are not Currency System files and get no row.
+
+**Residuals.**
+- R3: two other upgrade paths copy shipped files without recording them, found by reading: the tier-change helper
+  refresh (`# BL-320-UP-DETECTOR`: `pending-approval.sh`, `lint-uat-scenarios.sh`, `hooks/bypass-detector.sh`, the last
+  an I11 path) and the BL-046 `helpers-core.sh`/`helpers-full.sh` install.
+- R4 (parked): `tests/test-bl099-guard-coverage.sh` has no rows for the BL-393 lines, and the read-back receipt has no
+  killing case of its own (it fired under the replace-order mutation).
+- R7: the same backfill rewrites `.claude/skills/*/SKILL.md` unconditionally; once `## BL-362:` gives skills rows,
+  they go stale the same way.
+- Emptying the ledger after each record call has no case: without it the pin-step call records the script rows a
+  second time, with identical values.
+
+## BL-394: `--sync-framework` overwrites a locally edited framework script with no backup it promised
+
+**Logged:** 2026-12-10 (`## BL-393:`'s review)
+**Category:** Defect (data loss, upgrade)
+**Severity:** Medium — an owner's edit to a framework-managed script is lost without a copy or a warning
+**Status:** Open
+
+**What.** `_bl099_sync_scripts` copies the framework's script over any project copy that differs, with no backup.
+The freshness check's local-edit item tells the owner the opposite: "local edit to framework-managed file <path> (a
+sync would archive-and-replace it)" (`scripts/lib/freshness-detect.sh`). Measured in the review and again on this
+branch (2026-12-10): a project synced once, a line appended to `scripts/check-phase-gate.sh`, a second sync printed
+`[OK]   synced scripts/check-phase-gate.sh`; `user edit survived? 0`, and the only file named
+`check-phase-gate.sh*` under `scripts/` is the replaced one. Present before `## BL-393:`.
+
+**Direction (not done here).** Karl's call between: archive-then-replace as the notice promises (a verified dated
+backup before the copy, as the reference-doc overwrite and the tool-matrix update already do), or make the notice say
+"replace" and nothing more.
