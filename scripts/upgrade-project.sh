@@ -1237,8 +1237,6 @@ _bl099_sync_scripts() {
       continue
     fi
     synced=$((synced + 1))
-    SYNC_WRITTEN="$SYNC_WRITTEN$rel
-"   # BL-393-SYNC-LEDGER-SCRIPT
     _bl099_mirror_mode "$src" "$dst" || print_warn "  (could not mirror the file mode onto $rel — contents are correct)"
     print_ok "  synced $rel"
   done <<EOF
@@ -1903,23 +1901,56 @@ _bl099_stamp_pin() {
 }
 
 # (4a) CURRENCY RECORD — `## BL-393:` each Currency System file this run wrote
-# (a vendored script it copied, a reference doc it overwrote) gets its files{}
-# row, built by the birth writer, so the freshness check watches it and --plan
-# stops naming it as an untracked copy. Nothing it left alone is recorded
+# (a vendored script the source-closure backfill or the script sync brought
+# current, a reference doc it overwrote) gets its files{} row, built by the birth
+# writer, so the freshness check watches it with the right sha and --plan stops
+# naming it as an untracked copy. Nothing it left alone is recorded
 # (`# BL-337-WRITTEN-ONLY`), and a project with no currency block gains none.
-# The rows hash the bytes on disk, which the writes above verified equal to the
-# framework's working tree, the tree the pin below names. A failed record is a
-# [FAIL] and a non-zero exit: the files are synced, so a re-run writes nothing
-# and cannot record them.
+# The rows hash the bytes on disk, which equal the framework's working tree when
+# written. The pin names that tree's HEAD, marked -dirty only for changes to
+# TRACKED files: a file untracked in the framework clone is copied and recorded
+# under a pin that reads clean.
+#
+# Called right after the script sync, before any step that can prompt, and again
+# at the pin step for the doc writes; each call records the ledger and empties it.
+# A failed record is a [FAIL] and a non-zero exit.
 _bl393_record_currency() {
   local mf="$PROJECT_ROOT/.claude/manifest.json" n="" rc=0
   n="$(soif_currency_record_written "$mf" "$ORCHESTRATOR_ROOT/init.sh" "$ORCHESTRATOR_ROOT" "$PROJECT_ROOT" "$SYNC_WRITTEN")" || rc=$?
+  SYNC_WRITTEN=""
   if [ "$rc" -ne 0 ]; then
-    print_fail "  FAILED to record the files this sync wrote in .claude/manifest.json's currency.files{} (see the message above). They are synced, but the freshness check will not watch them and --plan will list them as untracked copies; a re-run writes nothing, so it cannot record them."
+    print_fail "  FAILED to record the files this sync wrote in .claude/manifest.json's currency.files{} (see the message above). They are synced, but the record does not describe them: a newly shipped file is untracked, so the freshness check does not watch it and --plan lists it as an untracked copy; a refreshed file keeps its old sha, so the freshness check reports a local edit and framework drift for it, and --plan refuses to stage when that file is a gate script or hook. Re-running the sync does not repair it, because the sync rewrites only files that differ from the framework and these now match; no command records them today."
     CURRENCY_RECORD_FAILED=true   # BL-393-SYNC-RECORD-FAIL
     return 0
   fi
   if [ "$n" -gt 0 ]; then print_ok "  recorded $n file(s) this sync wrote in .claude/manifest.json's currency.files{}"; fi
+}
+
+# _bl393_scripts_not_current — the shipped scripts whose project copy is absent
+# or differs from the framework's, one per line. Taken before the backfill: its
+# source-closure loop copies eight of them, so the script sync then finds those
+# current and copies nothing.
+_bl393_scripts_not_current() {
+  local rel=""
+  soif_parse_shipped_scripts "$ORCHESTRATOR_ROOT/init.sh" "$ORCHESTRATOR_ROOT/scripts" | while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    cmp -s "$ORCHESTRATOR_ROOT/$rel" "$PROJECT_ROOT/$rel" 2>/dev/null || printf '%s\n' "$rel"
+  done
+}
+
+# _bl393_ledger_now_current <list> — add to the ledger each listed script that
+# now matches the framework: this run changed it, whichever step copied it.
+_bl393_ledger_now_current() {
+  local rel=""
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    if cmp -s "$ORCHESTRATOR_ROOT/$rel" "$PROJECT_ROOT/$rel" 2>/dev/null; then   # BL-393-SYNC-LEDGER-CHANGED
+      SYNC_WRITTEN="$SYNC_WRITTEN$rel
+"   # BL-393-SYNC-LEDGER-SCRIPT
+    fi
+  done <<EOF
+$1
+EOF
 }
 
 # Orchestrator for the whole sync flow (steps b–f + docs + pin).
@@ -1971,6 +2002,10 @@ _run_sync_framework() {
   print_step "Framework sync ($mode_label) — same-tier refresh from $ORCHESTRATOR_ROOT"
   echo ""
 
+  # `## BL-393:` which shipped scripts are not current BEFORE anything writes.
+  local bl393_before=""
+  [ "$DRY_RUN" = true ] || bl393_before="$(_bl393_scripts_not_current)"   # BL-393-SYNC-LEDGER-BEFORE
+
   # (d) shared idempotent backfill (post-guard). Dry-run suppresses all writes.
   if [ "$DRY_RUN" = true ]; then
     print_info "[dry-run] would run idempotent manifest/host backfills + install filesystem gates (no writes)."
@@ -1981,6 +2016,10 @@ _run_sync_framework() {
 
   # (e) script sync + (f) hooks + doc drift + pin.
   _bl099_sync_scripts        # BL-099-SYNC
+  if [ "$DRY_RUN" != true ]; then
+    _bl393_ledger_now_current "$bl393_before"
+    _bl393_record_currency   # BL-393-SYNC-RECORD-SCRIPTS
+  fi
   # `## BL-320:` (review round 1, R-4) the Guardrails AFTER the scripts: the
   # refresh refuses a mixed install, judged from the project's own question
   # writer, so the writer must already be the synced one when it looks.

@@ -1875,6 +1875,13 @@ t_bl393_sync_records_new_file() {
   local out rc=0; out=$(_b3_sync "$B3_P" "$B3_FW") || rc=$?
   [ "$rc" = 0 ] || { ok=0; echo "    sync rc=$rc; tail: $(echo "$out" | tail -4 | tr '\n' ' ')"; }
   cmp -s "$B3_FW/$B3_NEW" "$B3_P/$B3_NEW" || { ok=0; echo "    fixture: the sync did not copy $B3_NEW"; }
+  # Recorded before the first prompt can be reached (the hook steps ask first),
+  # so an interrupt at a prompt cannot leave the copied scripts unrecorded.
+  local at_rec at_hook
+  at_rec="$(echo "$out" | command grep -n 'recorded .* currency\.files' | head -1 | cut -d: -f1)"
+  at_hook="$(echo "$out" | command grep -n 'commit-msg TDD gate hook' | head -1 | cut -d: -f1)"
+  [ -n "$at_rec" ] && [ -n "$at_hook" ] && [ "$at_rec" -lt "$at_hook" ] \
+    || { ok=0; echo "    the scripts are not recorded before the hook steps (recorded at line '${at_rec}', hooks at '${at_hook}')"; }
   # The row the birth writer gives the same tree, field for field.
   local want got
   want="$( . "$B3_FW/scripts/lib/currency-manifest.sh" \
@@ -1905,6 +1912,68 @@ t_bl393_sync_records_new_file() {
   fi
   [ "$ok" = 1 ] && pass "T-bl393-sync-records-new-file: a newly shipped script the sync copies gets the birth writer's row (class M, sha at the pin), a refreshed tracked row moves to the new bytes, and --plan names neither" \
     || fail_ "T-bl393-sync-records-new-file" "see above"
+  rm -rf "$T"
+}
+
+# ── T-bl393-backfill-set-recorded ───────────────────────────────────────────
+# The BL-088 source-closure backfill copies its scripts BEFORE the script sync,
+# so the sync then finds them current. Those writes are this run's too: a
+# refreshed gate script (an I11 path, which --plan refuses to stage with an empty
+# diff), a refreshed lib, and a newly shipped lib all get their rows.
+t_bl393_backfill_set_recorded() {
+  local T="" ok=1; T=$(mktemp -d)
+  _b3_born "$T" || { fail_ "T-bl393-backfill-set-recorded" "fixture: could not build the born project"; rm -rf "$T"; return; }
+  local M="$B3_P/.claude/manifest.json" gate="scripts/run-phase3-validation.sh" lib="scripts/lib/bypass-audit.sh" new="scripts/lib/lock.sh"
+  printf '#!/usr/bin/env bash\necho OLD-PHASE3\n' > "$B3_P/$gate"; _b3_set_row "$T" "$gate"
+  printf '#!/usr/bin/env bash\necho OLD-BYPASS-AUDIT\n' > "$B3_P/$lib"; _b3_set_row "$T" "$lib"
+  rm -f "$B3_P/$new"
+  jq --arg k "$new" 'del(.currency.files[$k])' "$M" > "$T/m" && mv "$T/m" "$M"
+  local out rc=0; out=$(_b3_sync "$B3_P" "$B3_FW") || rc=$?
+  [ "$rc" = 0 ] || { ok=0; echo "    sync rc=$rc; tail: $(echo "$out" | tail -4 | tr '\n' ' ')"; }
+  local r
+  for r in "$gate" "$lib" "$new"; do
+    cmp -s "$B3_FW/$r" "$B3_P/$r" || { ok=0; echo "    fixture: $r was not brought current"; }
+    [ "$(jq -r --arg k "$r" '.currency.files[$k].sha256 // "NO-ROW"' "$M")" = "$(shasum -a 256 "$B3_P/$r" | awk '{print $1}')" ] \
+      || { ok=0; echo "    $r row is $(jq -c --arg k "$r" '.currency.files[$k]' "$M"), not the bytes on disk"; }
+  done
+  local prc=0 pout=""
+  pout="$( cd "$B3_P" && unset GITHUB_BASE_REF; CDF_HOME="$B3_P/.no-such-cdf" SOIF_NONINTERACTIVE=1 SOIF_FRESHNESS_FETCH=0 \
+      "$B3_FW/scripts/upgrade-project.sh" --plan --non-interactive </dev/null 2>&1 )" || prc=$?
+  local run; run="$(printf '%s\n' "$pout" | sed -n 's/.*Plan staged: //p' | tail -1)"
+  if [ "$prc" != 0 ] || [ -z "$run" ] || [ ! -f "$run/manifest.json" ]; then
+    ok=0; echo "    --plan rc=$prc: $(printf '%s\n' "$pout" | command grep -E 'ABORT|FAIL' | head -2 | tr '\n' ' ')"
+  else
+    for r in "$gate" "$lib" "$new"; do
+      [ "$(jq -r --arg p "$r" '[.items[] | select(.path == $p)] | length' "$run/manifest.json")" = 0 ] \
+        || { ok=0; echo "    --plan stages an item for $r"; }
+    done
+  fi
+  [ "$ok" = 1 ] && pass "T-bl393-backfill-set-recorded: the source-closure backfill's writes are recorded (a refreshed gate script and lib move to the new sha, a newly shipped lib gets a row) and --plan stages none of them" \
+    || fail_ "T-bl393-backfill-set-recorded" "see above"
+  rm -rf "$T"
+}
+
+# ── T-bl393-unwritten-edit-not-recorded ─────────────────────────────────────
+# A tracked script the owner edited, whose refresh did not land (a cp that
+# reports success and writes nothing), was not current before the run and is
+# not current after it: the run did not change it, so its row must keep the sha
+# the framework installed, or the owner's edit would vanish from the check.
+t_bl393_unwritten_edit_not_recorded() {
+  local T="" ok=1; T=$(mktemp -d)
+  _b3_born "$T" || { fail_ "T-bl393-unwritten-edit-not-recorded" "fixture: could not build the born project"; rm -rf "$T"; return; }
+  local M="$B3_P/.claude/manifest.json" bin="$T/bin" before=""
+  printf '\n# owner edit\n' >> "$B3_P/$B3_STALE"
+  before="$(jq -c --arg k "$B3_STALE" '.currency.files[$k]' "$M")"
+  _mk_silent_cp "$bin" "*/$B3_STALE"
+  local out rc=0
+  out=$( cd "$B3_P" && unset GITHUB_BASE_REF; PATH="$bin:$PATH" CDF_HOME="$B3_P/.no-such-cdf" SOIF_NONINTERACTIVE=1 SOIF_FRESHNESS_FETCH=0 \
+      "$B3_FW/scripts/upgrade-project.sh" --sync-framework </dev/null 2>&1 ) || rc=$?
+  _silent_cp_fired "$bin" || { ok=0; echo "    fixture: the silent cp never fired on $B3_STALE"; }
+  command grep -qF '# owner edit' "$B3_P/$B3_STALE" || { ok=0; echo "    fixture: the edit did not survive the failed write"; }
+  [ "$(jq -c --arg k "$B3_STALE" '.currency.files[$k]' "$M")" = "$before" ] \
+    || { ok=0; echo "    the row of a file this run did not change was rewritten: $(jq -c --arg k "$B3_STALE" '.currency.files[$k]' "$M")"; }
+  [ "$ok" = 1 ] && pass "T-bl393-unwritten-edit-not-recorded: a refresh that did not land leaves the edited script's row as the framework installed it" \
+    || fail_ "T-bl393-unwritten-edit-not-recorded" "see above"
   rm -rf "$T"
 }
 
@@ -2061,6 +2130,8 @@ t_mutation_confirm
 t_mutation_apply_status
 t_mutation_write_ok_byteread
 t_bl393_sync_records_new_file
+t_bl393_backfill_set_recorded
+t_bl393_unwritten_edit_not_recorded
 t_bl393_kept_guide_stays_out
 t_bl393_doc_overwrite_recorded
 t_bl393_precurrency_gets_no_block

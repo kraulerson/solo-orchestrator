@@ -181,7 +181,10 @@ _soif_currency_mt_prefixed() {
     || { rc=$?; printf '_soif_currency_mt_files_tsv: awk failed (rc %s) building the candidate list\n' "$rc" >&2; return 1; }
 }
 
-# _soif_currency_mt_files_tsv <init_file> <framework_dir> <project_dir>
+# _soif_currency_mt_files_tsv <init_file> <framework_dir> <project_dir> [only]
+#   With [only] (newline-separated project-relative paths, `## BL-393:`) the
+#   candidates are cut to those paths BEFORE hashing, so a record of a few
+#   written files neither hashes nor depends on the rest of the shipped set.
 #   Emits M (scripts + skills) and T (reference docs + bulk project templates)
 #   rows, MECHANICALLY derived: one TSV row "<rel>\t<sha>\t<mode>\t<class>\tcurrent"
 #   per file, hashed from the SCAFFOLDED project tree (what the project actually
@@ -206,7 +209,7 @@ _soif_currency_mt_prefixed() {
 #   soif_currency_sha256 gives, and what the freshness check computes from the
 #   absolute path, while init.sh stamps from "." (`## BL-363:`).
 _soif_currency_mt_files_tsv() {
-  local init_file="$1" fw_dir="$2" proj_dir="$3"
+  local init_file="$1" fw_dir="$2" proj_dir="$3" only="${4:-}"
   local scripts_list="" skills_list="" docs_list="" templates_list=""
   local tab="" rel="" cls="" hashes="" modes="" tool="" h="" i=0 n=0 k=0 cands="" part="" abs_dir=""
   local rels=() clss=() paths=() shas=() mds=()
@@ -224,6 +227,11 @@ $part"
 $part"
   while IFS="$tab" read -r cls rel; do
     [ -n "$rel" ] && [ -f "$proj_dir/$rel" ] || continue
+    if [ -n "$only" ]; then case "
+$only
+" in *"
+$rel
+"*) ;; *) continue ;; esac; fi   # BL-393-SYNC-WRITTEN-ONLY
     rels[$n]="$rel"; clss[$n]="$cls"; paths[$n]="$proj_dir/$rel"; n=$((n + 1))
   done <<CANDIDATES
 $cands
@@ -381,26 +389,25 @@ soif_currency_stamp() {
 #   `## BL-393:` --sync-framework's record of the files it wrote. <written> is
 #   the run's ledger, one project-relative path per line. Each listed path that
 #   is a Currency System file (init.sh's shipped M/T set) gets the row the birth
-#   writer gives it, through the same _soif_currency_mt_files_tsv and
-#   _soif_currency_files_json, and that row REPLACES any it had, so a refreshed
-#   file's recorded sha is the bytes the sync just wrote. A path not in the
-#   ledger is never touched (`# BL-337-WRITTEN-ONLY`). A manifest with no
-#   `currency` block is left alone: the block is written once, at a birth, and a
-#   sync is not one (`# BL-337-NO-BACKFILL`). Prints the number of rows written;
+#   writer gives it, through the same _soif_currency_mt_files_tsv (cut to the
+#   ledger before hashing) and _soif_currency_files_json, and that row REPLACES
+#   any it had, so a refreshed file's recorded sha is the bytes the sync just
+#   wrote. A path not in the ledger is never touched (`# BL-337-WRITTEN-ONLY`).
+#   A manifest with no `currency` block is left alone: the block is written
+#   once, at a birth, and a sync is not one (`# BL-337-NO-BACKFILL`). Prints
+#   the number of rows written;
 #   rc 1 with a message when they could not be built or did not land.
 soif_currency_record_written() {
   local manifest="$1" init_file="$2" fw_dir="$3" proj_dir="$4" written="$5"
-  local has="" tsv="" wanted="" rows="" n=0
+  local has="" tsv="" rows="" n=0
   if [ -z "$written" ] || [ ! -f "$manifest" ]; then printf '0\n'; return 0; fi
   has="$(jq -r 'if (.currency | type) == "object" then "yes" else "no" end' "$manifest" 2>/dev/null)" \
     || { printf 'soif_currency_record_written: cannot read %s\n' "$manifest" >&2; return 1; }
   if [ "$has" != yes ]; then printf '0\n'; return 0; fi   # BL-393-SYNC-NO-BLOCK
-  tsv="$(_soif_currency_mt_files_tsv "$init_file" "$fw_dir" "$proj_dir")" || return 1
-  wanted="$(printf '%s\n' "$written" | jq -Rn '[inputs | select(length > 0)]')" \
-    && rows="$(_soif_currency_files_json "$tsv" \
-         | jq -c --argjson w "$wanted" 'with_entries(select(.key as $k | any($w[]; . == $k)))')" \
+  tsv="$(_soif_currency_mt_files_tsv "$init_file" "$fw_dir" "$proj_dir" "$written")" || return 1
+  rows="$(_soif_currency_files_json "$tsv")" \
     && n="$(printf '%s\n' "$rows" | jq 'length')" \
-    || { printf 'soif_currency_record_written: could not build the rows for %s\n' "$manifest" >&2; return 1; }   # BL-393-SYNC-WRITTEN-ONLY
+    || { printf 'soif_currency_record_written: could not build the rows for %s\n' "$manifest" >&2; return 1; }
   if [ "$n" -eq 0 ]; then printf '0\n'; return 0; fi
   jq --argjson rows "$rows" '.currency.files = ((.currency.files // {}) + $rows)' "$manifest" > "$manifest.tmp" \
     && mv "$manifest.tmp" "$manifest" \
