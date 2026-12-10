@@ -1046,6 +1046,15 @@ _run_idempotent_backfill() {
       if [ -e "$_bl088_dst" ] && [ "$_bl088_src" -ef "$_bl088_dst" ]; then
         continue
       fi
+      # `## BL-394:` on --sync-framework, a copy that must be kept before it is
+      # replaced (_bl394_needs_archive) is left to the script sync, which runs
+      # next, keeps it as a verified dated .bak, and refuses the replacement when
+      # it cannot; every script in this list is in the set the script sync copies.
+      # Other callers of this backfill copy it as before (`## BL-394:` residual).
+      if [ "$SYNC_FRAMEWORK" = true ] && ! cmp -s "$_bl088_src" "$_bl088_dst" 2>/dev/null \
+         && _bl394_needs_archive "scripts/$_bl088_rel" "$_bl088_dst"; then
+        continue   # BL-394-BACKFILL-DEFER
+      fi
       # `## BL-377:` fix bullet 4, option A (Karl, 2026-12-01). This copy can
       # bring a test-file classifier the project's test-debt baseline was not
       # censused with (PR #542 taught it the Swift and Kotlin Multiplatform
@@ -1201,6 +1210,25 @@ _bl099_replace_region() {
   fi
 }
 
+# _bl394_needs_archive <rel> <dst> — `## BL-394:` rc 0 iff the project's copy
+# <dst> of the shipped script <rel> must be kept before a sync replaces it with
+# the framework's (callers have already found the two differ). Karl's ruling O1
+# (2026-12-10): keep a copy that differs from the framework AND from what the
+# project last received. What it received is its currency.files{} row: a copy
+# whose sha equals the row is the framework's own earlier bytes and is replaced
+# with no backup. With no row to compare with (no currency block, an untracked
+# file) or no sha to compare (no hasher), it cannot tell, and keeps the copy.
+# Needs lib/currency-manifest.sh, which only --sync-framework sources.
+_bl394_needs_archive() {
+  local rel="$1" dst="$2" row="" disk=""
+  [ -f "$dst" ] || return 1   # BL-394-NOTHING-TO-KEEP
+  row="$(soif_currency_file_field "$PROJECT_ROOT/.claude/manifest.json" "$rel" sha256)" || row=""
+  row="${row#\\}"   # a row stamped before `## BL-363:` can carry shasum's `\` prefix
+  disk="$(soif_currency_sha256 "$dst")" || disk=""
+  if [ -n "$row" ] && [ "$row" = "$disk" ]; then return 1; fi   # BL-394-UNEDITED
+  return 0
+}
+
 # (e) SCRIPT SYNC — copy the mechanically-derived init.sh shipped set
 # framework→project; one line per CHANGED file only; source-mode mirrored.
 #
@@ -1212,8 +1240,18 @@ _bl099_replace_region() {
 # through the SAME _bl099_write_ok (exit status AND a byte re-read); a failure is loud
 # ([FAIL] naming the file), sets DOC_APPLY_FAILED so the run's SUMMARY + EXIT CODE both
 # say so, and never prints [OK]. T-scriptsync-cp-failure-is-loud pins it.
+#
+# `## BL-394:` a copy that differs from the framework's is kept before it is
+# replaced, as the freshness check's local-edit notice promises ("a sync would
+# archive-and-replace it"), when _bl394_needs_archive says so: as a dated
+# <file>.bak.<YYYY-MM-DD> (.bak.<YYYY-MM-DD>.2, .3, … when that name is taken,
+# never overwritten), written and verified through _bl099_write_ok before the
+# copy. A backup that does not land refuses the replacement: [FAIL], the copy
+# untouched, DOC_APPLY_FAILED → non-zero exit. The BL-088 backfill leaves such a
+# copy to this step (# BL-394-BACKFILL-DEFER).
 _bl099_sync_scripts() {
-  local shipped rel src dst changed=0 total=0 synced=0 rc
+  local shipped rel src dst changed=0 total=0 synced=0 rc bak="" n=1 day=""
+  day="$(date -u +%Y-%m-%d)"
   print_step "Vendored script set — sync from framework"
   shipped="$(soif_parse_shipped_scripts "$ORCHESTRATOR_ROOT/init.sh" "$ORCHESTRATOR_ROOT/scripts")"
   while IFS= read -r rel; do
@@ -1226,10 +1264,23 @@ _bl099_sync_scripts() {
     if [ -f "$dst" ] && cmp -s "$src" "$dst"; then continue; fi
     changed=$((changed + 1))
     if [ "$DRY_RUN" = true ]; then
-      if [ -f "$dst" ]; then print_info "  [would sync] $rel (drift)"; else print_info "  [would sync] $rel (missing)"; fi
+      if _bl394_needs_archive "$rel" "$dst"; then print_info "  [would sync] $rel (drift; the copy it replaces would be kept as a dated $rel.bak.<YYYY-MM-DD>)"   # BL-394-DRYRUN
+      elif [ -f "$dst" ]; then print_info "  [would sync] $rel (drift)"; else print_info "  [would sync] $rel (missing)"; fi
       continue
     fi
     mkdir -p "$(dirname "$dst")"
+    bak=""
+    if _bl394_needs_archive "$rel" "$dst"; then   # BL-394-ARCHIVE-WHEN
+      bak="$dst.bak.$day"; n=1
+      while [ -e "$bak" ] || [ -L "$bak" ]; do n=$((n + 1)); bak="$dst.bak.$day.$n"; done   # BL-394-BAK-NO-CLOBBER
+      rc=0; cp "$dst" "$bak" 2>/dev/null || rc=$?
+      if ! _bl099_write_ok "$rc" "$dst" "$bak"; then   # BL-394-BAK-VERIFY
+        rm -f "$bak" 2>/dev/null || true
+        print_fail "  REFUSING to replace $rel — could not write a verified backup of the copy it would replace at ${bak#"$PROJECT_ROOT"/}. Your copy is untouched; fix the destination (permissions / disk space) and re-run."
+        DOC_APPLY_FAILED=true   # BL-394-REFUSE-EXIT
+        continue                # BL-394-REFUSE-UNTOUCHED
+      fi
+    fi
     rc=0; cp "$src" "$dst" 2>/dev/null || rc=$?
     if ! _bl099_write_ok "$rc" "$src" "$dst"; then    # BL-099-APPLY-STATUS
       print_fail "  FAILED to sync $rel (cp exit $rc) — the vendored copy was NOT updated; it still holds its previous bytes."
@@ -1238,7 +1289,8 @@ _bl099_sync_scripts() {
     fi
     synced=$((synced + 1))
     _bl099_mirror_mode "$src" "$dst" || print_warn "  (could not mirror the file mode onto $rel — contents are correct)"
-    print_ok "  synced $rel"
+    if [ -n "$bak" ]; then print_ok "  synced $rel (the copy it replaced is kept as ${bak#"$PROJECT_ROOT"/})"   # BL-394-SAY-BAK
+    else print_ok "  synced $rel"; fi
   done <<EOF
 $shipped
 EOF
@@ -2046,7 +2098,7 @@ _run_sync_framework() {
   # and the summary says which way it failed. An operator must never be told a doc
   # was updated when it was not.
   if [ "$DOC_APPLY_FAILED" = true ]; then
-    print_fail "Framework sync finished, but one or more reference docs or tool-matrix files could NOT be applied — the backup or the write itself failed (see the REFUSING / FAILED lines above). Nothing upstream was applied to them, and each still holds its original bytes unless its line above says to restore it from its backup."
+    print_fail "Framework sync finished, but one or more vendored scripts, reference docs or tool-matrix files could NOT be applied — the backup or the write itself failed (see the REFUSING / FAILED lines above). Nothing upstream was applied to them, and each still holds its original bytes unless its line above says to restore it from its backup."
   fi
   if [ "$CURRENCY_RECORD_FAILED" = true ]; then
     print_fail "Framework sync finished, but the files it wrote are NOT recorded in .claude/manifest.json's currency.files{} (see the FAILED line above)."
