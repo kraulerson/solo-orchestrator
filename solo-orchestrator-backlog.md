@@ -29930,7 +29930,7 @@ assets and `.new` sidecars are not Currency System files and get no row.
 **Logged:** 2026-12-10 (`## BL-393:`'s review)
 **Category:** Defect (data loss, upgrade)
 **Severity:** Medium — an owner's edit to a framework-managed script is lost without a copy or a warning
-**Status:** Closed — fixed 2026-12-10 on branch fix/bl394-sync-backup-edited (`5c8055d2`, review round `f3f663bd`)
+**Status:** Closed — fixed 2026-12-10 on branch fix/bl394-sync-backup-edited (`5c8055d2`, `f3f663bd`, `6dc91e42`)
 
 **What.** `_bl099_sync_scripts` copies the framework's script over any project copy that differs, with no backup.
 The freshness check's local-edit item tells the owner the opposite: "local edit to framework-managed file <path> (a
@@ -29944,27 +29944,30 @@ backup before the copy, as the reference-doc overwrite and the tool-matrix updat
 "replace" and nothing more. Karl ruled O1 (2026-12-10): archive-then-replace.
 
 **Fix.** The predicate is `_bl394_needs_archive`, and it applies only to a vendored script whose project copy differs
-from the framework's (both writers compare first). Such a copy is kept unless its sha equals its `currency.files{}`
-row, the bytes the project last received (`# BL-394-UNEDITED`; a row's leading `\` from before `## BL-363:` is
-stripped), or its bytes are a version of that path the framework shipped, which `_bl333_matrix_in_history` finds in
-the framework clone's git history (`# BL-394-SHIPPED-BYTES`; the tool matrix's rule R-BL333-10, the bytes decide). It
-is kept when the bytes were never shipped, or when the sync cannot tell: the framework has no history it can read, or
-the clone is shallow (rc 2 or 3). So the freshness check's "a sync would archive-and-replace it" now holds for a
-vendored script that differs from the framework's, with two exceptions. In `## BL-395:`'s state (a stale row, the
-disk equal to the framework's copy) the notice fires and the sync, finding nothing to copy, does nothing. And a class-T
-row, a reference doc, is replaced only under `--apply-doc-updates overwrite --confirm-doc-overwrite`, through its own
-dated backup. `_bl099_sync_scripts`
-writes `<file>.bak.<YYYY-MM-DD>`, the name the reference-doc overwrite and the tool-matrix update use, and takes
-`.bak.<YYYY-MM-DD>.2`, `.3`, … when that name exists (`# BL-394-BAK-NO-CLOBBER`). Neither of those two paths has
-collision handling: a second same-day overwrite there replaces the first backup (residual below). The backup is
-verified through `_bl099_write_ok` before the copy (`# BL-394-BAK-VERIFY`); the `[OK]` line names it
-(`# BL-394-SAY-BAK`) and the dry run says one would be kept (`# BL-394-DRYRUN`). A backup that does not land is a
-`[FAIL]` "REFUSING to replace" line, its fragment removed, the copy and its row untouched (`# BL-394-REFUSE-UNTOUCHED`),
-and `DOC_APPLY_FAILED`, so the sync exits 1 (`# BL-394-REFUSE-EXIT`); the summary line now names vendored scripts too.
-The BL-088 source-closure loop in `_run_idempotent_backfill`, which copies its eight scripts first and unconditionally,
-leaves a copy that needs keeping to the script sync on `--sync-framework` (`# BL-394-BACKFILL-DEFER`): all eight are in
-the script sync's set, and the loop runs in a `( cd … )` subshell that cannot set the parent's failure flag, so the
-backup and any refusal happen in the parent shell. A copy that needs no backup is still copied by the loop as before.
+from the framework's (both writers compare first). Such a copy is backed up when it has a `currency.files{}` row it
+does not match (`# BL-394-UNEDITED` replaces it with no backup when the sha does match; a row's leading `\` from
+before `## BL-363:` is stripped), or when it has no row and its bytes are not a version of that path the framework
+shipped, or the sync cannot tell: `_bl333_matrix_in_history` finds no such blob in the framework clone's git history,
+the framework has no history it can read, or the clone is shallow (rc 1, 2 or 3; `# BL-394-SHIPPED-BYTES`). The history
+decides only for a file with no row — Karl's ruling Q1 (2026-12-14): an owner who reverts a script to an older shipped
+version after its row was recorded is told it is a local edit, so the sync keeps it. A project with no currency block
+has no rows and gets no such notice; its scripts holding shipped versions are replaced with no backup, instead of
+every changed script being backed up on every sync. So the freshness check's "a sync would archive-and-replace it"
+holds for every class-M row it names, with two exceptions. In `## BL-395:`'s state (a stale row, the disk equal to the
+framework's copy) the notice fires and the sync, finding nothing to copy, does nothing. And a class-T row, a reference
+doc, is replaced only under `--apply-doc-updates overwrite --confirm-doc-overwrite`, through its own dated backup.
+`_bl099_sync_scripts` writes `<file>.bak.<YYYY-MM-DD>`, the name the reference-doc overwrite and the tool-matrix
+update use, and takes `.bak.<YYYY-MM-DD>.2`, `.3`, … when that name exists (`# BL-394-BAK-NO-CLOBBER`). Neither of
+those two paths has collision handling: a second same-day overwrite there replaces the first backup (residual
+below). The backup is verified through `_bl099_write_ok` before the copy (`# BL-394-BAK-VERIFY`); the `[OK]` line
+names it (`# BL-394-SAY-BAK`) and the dry run says one would be kept (`# BL-394-DRYRUN`). A backup that does not land
+is a `[FAIL]` "REFUSING to replace" line, its fragment removed, the copy and its row untouched
+(`# BL-394-REFUSE-UNTOUCHED`), and `DOC_APPLY_FAILED`, so the sync exits 1 (`# BL-394-REFUSE-EXIT`); the summary
+line now names vendored scripts too. The BL-088 source-closure loop in `_run_idempotent_backfill`, which copies its
+eight scripts first and unconditionally, leaves a copy that needs keeping to the script sync on `--sync-framework`
+(`# BL-394-BACKFILL-DEFER`): all eight are in the script sync's set, and the loop runs in a `( cd … )` subshell that
+cannot set the parent's failure flag, so the backup and any refusal happen in the parent shell. A copy that needs no
+backup is still copied by the loop as before.
 Backups get no `.gitignore` line, as the doc and matrix backups get none; the freshness check reads only the rows in
 `currency.files{}` and the BL-393 ledger only the shipped set, so a `.bak` is never reported as a framework file.
 
@@ -29997,6 +30000,15 @@ passed, 0 failed, and 10 passed, 0 failed; the guard-coverage harness 53 pinned,
 restored byte-identical, GREEN: the history arm, the loop's absolute path, its `scripts/` prefix, the backup reset, the
 note call, its ledger test, the summary condition and the note's body.
 
+**Confirmation round (2026-12-14, `6dc91e42`, Karl's ruling Q1).** The history arm first applied to every copy that
+did not match its row, so an owner's deliberate revert to an older shipped version (the reviewer's `restore394.sh`)
+was replaced with no backup on every sync, while the freshness check called it a local edit. The arm now needs an
+empty row. `t_bl394_shipped_version_not_archived` became `t_bl394_shipped_version_row_decides` (non-matching row:
+kept; no row: replaced, no backup; both writers), and `t_bl394_deliberate_revert_archived` is new. RED against
+`f3f663bd`'s code: 1 passed, 2 failed (the passing one is the no-block control). GREEN: 57 passed, 0 failed;
+`tests/test-bl377-rebaseline-note.sh` 10/0; `tests/test-freshness-check.sh` 26/0. Two mutations, each RED, restored
+byte-identical, GREEN: dropping the empty-row test, and removing the arm.
+
 **Residuals.**
 - The other callers of the backfill (`--backfill-only`, a tier change) still copy the source-closure scripts over an
   edited copy with no backup, and so do the tier-change helper refresh and the BL-046 helpers install named in
@@ -30004,6 +30016,9 @@ note call, its ledger test, the summary condition and the note's body.
 - The reference-doc overwrite and the tool-matrix update overwrite a same-day `.bak` of theirs.
 - A script whose backup landed but whose copy then failed keeps the existing "it still holds its previous bytes" line,
   which neither restores from nor names the backup.
+- Until `## BL-395:`'s repair lands, a script in BL-395's state (its row stale, its bytes the framework's current
+  copy) gets one backup it does not need at the first sync after the framework next changes it: the unedited copy
+  does not match its row, so it is kept. That sync records the new row, so it happens once per such script.
 - R6 (review): when the copy keeps failing (a read-only script, say), each re-run writes another backup of the same
   unchanged bytes.
 - R7 (review): a refused library the loop left to the script sync can leave a mixed set, for example
