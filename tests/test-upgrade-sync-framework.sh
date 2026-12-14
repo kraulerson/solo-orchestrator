@@ -2215,25 +2215,68 @@ t_bl394_no_block_no_recurring_backups() {
   rm -rf "$T"
 }
 
-# ── T-bl394-shipped-version-not-archived ────────────────────────────────────
-# A copy holding an OLDER version the framework shipped, with a row that does not
-# match it (stale), is not an edit: replaced with no backup, by both writers.
-t_bl394_shipped_version_not_archived() {
-  local T="" ok=1 r=""; T=$(mktemp -d)
-  _b3_born "$T" || { fail_ "T-bl394-shipped-version-not-archived" "fixture: could not build the born project"; rm -rf "$T"; return; }
+# ── T-bl394-shipped-version-row-decides ─────────────────────────────────────
+# Karl's ruling Q1 (2026-12-14): the framework's history decides only for a file
+# with NO files{} row. A copy holding an OLDER shipped version under a row it does
+# not match is what the freshness check calls a local edit, so it is kept; the
+# same bytes with no row are replaced with no backup. Both writers.
+t_bl394_shipped_version_row_decides() {
+  local T="" ok=1 r="" mode="" day=""; day="$(date -u +%Y-%m-%d)"
+  for mode in stale-row no-row; do
+    T=$(mktemp -d)
+    _b3_born "$T" || { ok=0; echo "    $mode: fixture: could not build the born project"; rm -rf "$T"; continue; }
+    local M="$B3_P/.claude/manifest.json"
+    _b4_fw_change "$B3_FW" 1
+    for r in scripts/check-phase-gate.sh scripts/lib/bypass-audit.sh; do
+      cp "$B3_P/$r" "$T/$(basename "$r").v1"
+      if [ "$mode" = stale-row ]; then
+        jq --arg k "$r" '.currency.files[$k].sha256 = "0000000000000000000000000000000000000000000000000000000000000000"' "$M" > "$T/m" && mv "$T/m" "$M"
+      else
+        jq --arg k "$r" 'del(.currency.files[$k])' "$M" > "$T/m" && mv "$T/m" "$M"
+      fi
+    done
+    local out rc=0; out=$(_b3_sync "$B3_P" "$B3_FW") || rc=$?
+    [ "$rc" = 0 ] || { ok=0; echo "    $mode: sync rc=$rc; tail: $(echo "$out" | tail -4 | tr '\n' ' ')"; }
+    for r in scripts/check-phase-gate.sh scripts/lib/bypass-audit.sh; do
+      cmp -s "$B3_FW/$r" "$B3_P/$r" || { ok=0; echo "    $mode: fixture: $r was not replaced"; }
+      if [ "$mode" = stale-row ]; then
+        cmp -s "$T/$(basename "$r").v1" "$B3_P/$r.bak.$day" \
+          || { ok=0; echo "    $mode: $r, an older shipped version under a row it does not match, has no $r.bak.$day with its bytes"; }
+      else
+        [ -z "$(_b4_baks "$B3_P" "$r")" ] || { ok=0; echo "    $mode: $r, an older shipped version with no row, was backed up: $(_b4_baks "$B3_P" "$r" | tr '\n' ' ')"; }
+      fi
+    done
+    rm -rf "$T"
+  done
+  [ "$ok" = 1 ] && pass "T-bl394-shipped-version-row-decides: an older shipped version is kept when its row does not match it, and replaced with no backup when it has no row, by both writers" \
+    || fail_ "T-bl394-shipped-version-row-decides" "see above"
+}
+
+# ── T-bl394-deliberate-revert-archived ──────────────────────────────────────
+# The reviewer's scenario: a sync records the current version's row, then the
+# owner reverts the script to the older shipped bytes on purpose. Freshness calls
+# that a local edit "a sync would archive-and-replace", so the next sync keeps it.
+t_bl394_deliberate_revert_archived() {
+  local T="" ok=1 r="" day=""; T=$(mktemp -d); day="$(date -u +%Y-%m-%d)"
+  _b3_born "$T" || { fail_ "T-bl394-deliberate-revert-archived" "fixture: could not build the born project"; rm -rf "$T"; return; }
   local M="$B3_P/.claude/manifest.json"
+  for r in scripts/check-phase-gate.sh scripts/lib/bypass-audit.sh; do cp "$B3_P/$r" "$T/$(basename "$r").v1"; done
   _b4_fw_change "$B3_FW" 1
+  _b3_sync "$B3_P" "$B3_FW" >/dev/null || { ok=0; echo "    the sync to v2 failed"; }
   for r in scripts/check-phase-gate.sh scripts/lib/bypass-audit.sh; do
-    jq --arg k "$r" '.currency.files[$k].sha256 = "0000000000000000000000000000000000000000000000000000000000000000"' "$M" > "$T/m" && mv "$T/m" "$M"
+    [ "$(jq -r --arg k "$r" '.currency.files[$k].sha256 // ""' "$M")" = "$(_b4_sha "$B3_FW/$r")" ] \
+      || { ok=0; echo "    fixture: $r's row is not the v2 sha after the first sync"; }
+    cp "$T/$(basename "$r").v1" "$B3_P/$r"   # the owner's deliberate revert
   done
   local out rc=0; out=$(_b3_sync "$B3_P" "$B3_FW") || rc=$?
   [ "$rc" = 0 ] || { ok=0; echo "    sync rc=$rc; tail: $(echo "$out" | tail -4 | tr '\n' ' ')"; }
   for r in scripts/check-phase-gate.sh scripts/lib/bypass-audit.sh; do
-    cmp -s "$B3_FW/$r" "$B3_P/$r" || { ok=0; echo "    fixture: $r was not replaced"; }
-    [ -z "$(_b4_baks "$B3_P" "$r")" ] || { ok=0; echo "    $r, an older shipped version, was backed up: $(_b4_baks "$B3_P" "$r" | tr '\n' ' ')"; }
+    cmp -s "$T/$(basename "$r").v1" "$B3_P/$r.bak.$day" \
+      || { ok=0; echo "    the reverted $r has no $r.bak.$day with the owner's bytes (backups: $(_b4_baks "$B3_P" "$r" | tr '\n' ' '))"; }
+    cmp -s "$B3_FW/$r" "$B3_P/$r" || { ok=0; echo "    $r does not hold the framework's bytes after the sync"; }
   done
-  [ "$ok" = 1 ] && pass "T-bl394-shipped-version-not-archived: an older shipped version under a stale row is replaced with no backup, by both writers" \
-    || fail_ "T-bl394-shipped-version-not-archived" "see above"
+  [ "$ok" = 1 ] && pass "T-bl394-deliberate-revert-archived: a script the owner reverted to an older shipped version after its row was recorded is kept as a dated .bak before it is replaced, by both writers" \
+    || fail_ "T-bl394-deliberate-revert-archived" "see above"
   rm -rf "$T"
 }
 
@@ -2373,7 +2416,8 @@ t_bl394_edited_script_archived
 t_bl394_backfill_edited_archived
 t_bl394_unedited_stale_not_archived
 t_bl394_no_block_no_recurring_backups
-t_bl394_shipped_version_not_archived
+t_bl394_shipped_version_row_decides
+t_bl394_deliberate_revert_archived
 t_bl394_backup_failure_refuses
 t_bl394_backfill_only_unchanged
 t_bl394_same_day_no_clobber

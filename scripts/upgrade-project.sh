@@ -1223,14 +1223,18 @@ _bl099_replace_region() {
 # _bl394_needs_archive <rel> <dst> — `## BL-394:` rc 0 iff the project's copy
 # <dst> (an ABSOLUTE path) of the shipped script <rel> must be kept before a sync
 # replaces it with the framework's (callers have already found the two differ).
-# Karl's ruling O1 (2026-12-10): keep an edited copy. A copy is not an edit when
-# its sha equals its currency.files{} row (what the project last received), or
-# when its bytes are a version of <rel> the framework itself shipped
-# (_bl333_matrix_in_history rc 0; the bytes decide, R-BL333-10) — so a project
-# with no currency block, whose scripts never get rows, is not backed up on
-# every sync. Otherwise (bytes the framework never shipped, or no history this
-# sync can read: rc 1, 2 or 3) it keeps the copy. The history lookup runs git -C
-# in the framework, where a relative <dst> would name the framework's own file.
+# Karl's ruling O1 (2026-12-10): keep an edited copy. With a currency.files{}
+# row, the row decides: a copy whose sha equals it (what the project last
+# received) is replaced with no backup, and any other copy — an older shipped
+# version restored on purpose included — is kept, because the freshness check
+# names it a local edit that "a sync would archive-and-replace" (Karl's ruling
+# Q1, 2026-12-14). With NO row (no currency block, an untracked file) the
+# framework's history decides: bytes that are a version of <rel> it shipped
+# (_bl333_matrix_in_history rc 0) are replaced with no backup, so a project with
+# no block, whose scripts never get rows, is not backed up on every sync; bytes
+# it never shipped, or no history this sync can read (rc 1, 2 or 3), are kept.
+# The history lookup runs git -C in the framework, where a relative <dst> would
+# name the framework's own file.
 # Needs lib/currency-manifest.sh, which only --sync-framework sources.
 _bl394_needs_archive() {
   local rel="$1" dst="$2" row="" disk=""
@@ -1239,7 +1243,7 @@ _bl394_needs_archive() {
   row="${row#\\}"   # a row stamped before `## BL-363:` can carry shasum's `\` prefix
   disk="$(soif_currency_sha256 "$dst")" || disk=""
   if [ -n "$row" ] && [ "$row" = "$disk" ]; then return 1; fi   # BL-394-UNEDITED
-  if _bl333_matrix_in_history "$rel" "$dst" >/dev/null; then return 1; fi   # BL-394-SHIPPED-BYTES
+  if [ -z "$row" ] && _bl333_matrix_in_history "$rel" "$dst" >/dev/null; then return 1; fi   # BL-394-SHIPPED-BYTES
   return 0
 }
 
