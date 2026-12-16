@@ -30075,3 +30075,63 @@ summary with the plan instead of trusting memory.
 
 **Open questions for the design.** Where the template lives; the gate's predicate; how a mid-build re-plan is
 recorded; how it interacts with the delta track after v1.0 (`docs/builders-guide.md` Step 4.6).
+
+## BL-397: unit-shard lane balance after `## BL-350:` — `adopt-c` reached 687 s of the 720 s cap once the sync suites grew
+
+**Logged:** 2026-12-15 (the lane-balance entry that replaces the Closed `## BL-350:`)
+**Category:** CI capacity
+**Severity:** Medium — one leg ran 33 s under the cap; a red leg fails the required `unit` check on every pull request
+**Status:** Open — the re-pin below is on branch `ci/bl397-adopt-c-repin`; the entry stays Open as the record for the
+next re-pin and for publishing per-suite timings from the lane.
+
+**What.** `adopt-c` ran 687 s, 610 s and 623 s on the three newest `tests.yml` runs (49334621304, 49309765367,
+48596344281), against 414 s-559 s on the thirteen before them. Two of the unit-lane suites that run the `--sync-framework`
+code grew with PR #552 (`## BL-393:`) and PR #553 (`## BL-394:`). `tests/test-upgrade-sync-framework.sh` (in `adopt-c`, 1879 →
+2155 → 2439 lines) spanned 55.9 s-92.9 s on the nineteen runs before those PRs, 152.4 s and 124.9 s after #552, and
+202.9 s and 174.5 s after #553. `tests/test-bl333-sync-tool-matrix-mutants.sh` (in `lint-scan`) went from 50.7 s-87.9 s
+to 84.2 s and 84.1 s, then 103.4 s and 101.3 s.
+
+**Fix (this branch).** Four moves, each to a leg that stays under BL-350's 576 s line on every input run:
+`tests/test-bl337-adopt-currency-stamp.sh` (51.9 s mean, 39.8 s-61.6 s) `adopt-c` → `pin_sast`;
+`tests/test-bl361-adopt-framework-pin.sh` (35.3 s, 26.2 s-44.3 s) `adopt-c` → `pin_ledger`;
+`tests/test-brownfield-wp5b-test-debt.sh` (32.4 s, 24.4 s-40.2 s) `adopt-c` → `pin_mcp`;
+`tests/test-freshness-check.sh` (36.3 s, 32.7 s-39.1 s) `lint-scan` → `pin_mcp_mutants`. Both sync suites stay where
+they are.
+
+*How it was fitted.* Twenty-three runs: every completed `tests.yml` run from 49334621304 back to 47784996808 (sixteen)
+plus the seven of BL-350's thirteen refit inputs older than those (47782907467, 47548089602, 47547060074, 47388964401,
+47273921262, 47271909915, 47268965151) — 355 `unit-shard` jobs. Per leg and run, the projection is the job's own setup
+time (its duration minus its suites' `::group::` spans; 15.0 s-40.6 s, mean 24.1 s), or the mean setup where that leg
+did not run, plus the spans on that run of the suites the new layout puts in the leg. Three suites are counted at a
+floor on every run, or at their own span where it is higher: the two sync suites at their slowest span since #553
+(202.9 s and 103.4 s), because older spans measure code they no longer have, and `tests/test-bl374-run-limited-wiring.sh`
+at 103.6 s, because its live cases skipped on six runs. The search moved any suite of `adopt-c` or `lint-scan` except
+the two sync suites into the six legs then reading under 560 s worst; with `lint-scan`'s sync suite
+floored, no layout of three moves or fewer kept every touched leg under 576 s on all twenty-three runs, and six four-move layouts
+tie at the lowest worst input (570.4 s); this one has the lowest highest mean (522.8 s).
+Mean and worst over the twenty-three runs:
+
+| Leg | Before | After |
+|---|---|---|
+| `adopt-c` | 629.5 s / 691.2 s | 509.9 s / 570.4 s |
+| `lint-scan` | 526.7 s / 599.5 s | 490.5 s / 560.5 s |
+| `sast` | 428.8 s / 496.0 s | 480.7 s / 553.5 s |
+| `ledger` | 487.5 s / 526.0 s | 522.8 s / 566.1 s |
+| `mcp` | 490.1 s / 539.1 s | 522.5 s / 570.4 s |
+| `mcp-mutants` | 483.3 s / 531.0 s | 519.5 s / 567.7 s |
+
+Legs this branch does not touch still read above 576 s on some inputs: `slow-misc` 580 s (49334621304) and 617 s
+(48596344281), `commit-hooks` 583.8 s (48208502563), `adopt-e` 579.0 s (47782907467), `approval` 578.0 s (48236143271).
+
+*Departures from BL-350, stated.* BL-350's sixteen-leg fit put every leg's mean at or below 489 s and held `sast` at
+434 s mean / 490 s worst for headroom; after this branch the highest mean is 522.8 s (`ledger`) and `sast` reads
+480.7 s / 553.5 s. The lane averages 487.6 s a leg in this fit, so a 490 s mean on every leg would take a full
+refit, not four moves.
+
+*Not a guarantee.* With the floored suites left out, one job runs its suites at 0.72-1.32 times their means over these
+355 jobs (ten above 1.2); at 1.32 the heaviest leg projects about 682 s. The 720 s cap is what holds.
+
+**Carry forward.** The next `--sync-framework` change (the `## BL-394:` residual: a backup before replacing on
+`--backfill-only` and on a tier change) is likely to add cases to the same sync suites. Put them in a new suite file,
+which lands in `rest` (447.6 s mean, 519.9 s worst in this fit), or re-measure `adopt-c` and `lint-scan` on that
+branch's own run before merging.
