@@ -1055,6 +1055,15 @@ run_child_suite "tests/test-bl370-gate-fast-path.sh" \
 run_child_suite "tests/test-bl377-rebaseline-note.sh" \
   "BL-377: upgrade-project.sh prints the re-baseline note with the real framework path when the BL-088 backfill changes tdd-classify.sh and .claude/test-debt.json exists, on --backfill-only and the full path; no note when identical or without a ledger; the ledger is never rewritten" \
   "BL-377 re-baseline note tests FAILED (run tests/test-bl377-rebaseline-note.sh for details)"
+# BL-398 (Karl's rulings U1, V1, S1): the BL-088 source-closure loop keeps an
+# edited copy as a verified no-clobber dated .bak on --backfill-only and a tier
+# change, and stops the upgrade when it cannot; a tier change backs up the BL-046
+# helper libs and the BL-320 helpers it replaces before any tier mutation; the doc
+# overwrite and the tool-matrix update number a second same-day backup instead of
+# replacing the first.
+run_child_suite "tests/test-bl398-backup-other-writers.sh" \
+  "BL-398: --backfill-only and a tier change back up an edited source-closure script or helper before replacing it, refuse loudly and re-runnably when the backup cannot be written, and the doc overwrite and tool-matrix update keep an earlier same-day backup" \
+  "BL-398 backup-other-writers tests FAILED (run tests/test-bl398-backup-other-writers.sh for details)"
 # BL-284: two verify-install.sh auto-fixers that could never run — has_context()
 # was unsatisfiable on an adopted project, and fix_superpowers ran a CLI verb
 # that does not exist.

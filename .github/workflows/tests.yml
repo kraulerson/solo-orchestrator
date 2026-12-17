@@ -698,6 +698,7 @@ jobs:
             tests/test-bl377-rebaseline-note.sh
             tests/test-bl356-ledger-project-dir.sh
             tests/test-bl374-run-limited-wiring.sh
+            tests/test-bl398-backup-other-writers.sh
           )
 
           # ── BL-190 shard pins ──────────────────────────────────────────

@@ -2317,11 +2317,11 @@ t_bl394_backup_failure_refuses() {
 }
 
 # ── T-bl394-backfill-only-unchanged ─────────────────────────────────────────
-# The hand-on in the source-closure loop is for --sync-framework only: the other
-# callers of the backfill (--backfill-only, a tier change) run it before
-# _bl394_needs_archive is defined and without lib/currency-manifest.sh, and copy
-# as before (`## BL-394:` residual). Without the guard they print a
-# "command not found" for every differing source-closure script.
+# The hand-on in the source-closure loop is for --sync-framework only; on
+# --backfill-only the loop itself replaces an edited source-closure script
+# (keeping it first, `## BL-398:`), so the copy is replaced there, and the run
+# prints no "command not found": the functions it calls are defined before the
+# backfill's first call, and lib/currency-manifest.sh is loaded on first use.
 t_bl394_backfill_only_unchanged() {
   local T="" ok=1 r="scripts/lib/bypass-audit.sh"; T=$(mktemp -d)
   local FW="$T/fw" P="$T/proj"; make_fake_framework "$FW"; mk_project "$P" python
@@ -2333,7 +2333,7 @@ t_bl394_backfill_only_unchanged() {
   [ "$rc" = 0 ] || { ok=0; echo "    --backfill-only rc=$rc; tail: $(echo "$out" | tail -4 | tr '\n' ' ')"; }
   echo "$out" | _gq -F "$r backfilled (BL-088 source-closure)" || { ok=0; echo "    the loop no longer copies $r on --backfill-only"; }
   echo "$out" | _gq -F "command not found" && { ok=0; echo "    $(echo "$out" | command grep -F 'command not found' | head -2 | tr '\n' ' ')"; }
-  [ "$ok" = 1 ] && pass "T-bl394-backfill-only-unchanged: --backfill-only copies the source-closure scripts as before, with no BL-394 call outside --sync-framework" \
+  [ "$ok" = 1 ] && pass "T-bl394-backfill-only-unchanged: --backfill-only replaces the edited source-closure script, with no \"command not found\"" \
     || fail_ "T-bl394-backfill-only-unchanged" "see above"
   rm -rf "$T"
 }
