@@ -675,6 +675,93 @@ _bl377_rebaseline_note() {
   print_warn "    bash \"$SCRIPT_DIR/lib/adopt/adopt-test-debt.sh\" --write --root ."   # lint-module-dependencies: allow operator-facing prose, the re-baseline command the BL-377 note prints; core sources and runs nothing from the adoption module here
 }
 
+# ── Backups before a replace (`## BL-394:`, `## BL-398:`) ────────────────────
+# Defined here, before the backfill's first call: --backfill-only and a tier
+# change run _run_idempotent_backfill inline below, and its BL-088 loop keeps an
+# edited copy through these on every path (`## BL-398:`, Karl's ruling U1).
+
+# _bl099_write_ok <rc> <src> <dst> — the write-status check (# BL-099-APPLY-STATUS):
+# the write's exit status AND a byte re-read. Why both halves are load-bearing is
+# under "WRITE-STATUS CHECK", above _bl099_doc_apply.
+_bl099_write_ok() {
+  [ "$1" -eq 0 ] && cmp -s "$2" "$3"
+}
+
+# _bl333_matrix_in_history <rel> <dst> — are <dst>'s bytes a version of <rel> the
+# framework itself shipped? 0, printing the OLDEST commit `git log --find-object`
+# lists — the one that committed those bytes, not the one that later replaced
+# them: yes. 1: the framework's history of <rel> holds no such blob (the pathspec
+# matters: the same bytes shipped as another file are no match). 2: there is no
+# history to read — the framework is not a git checkout of its own (an unpacked
+# archive, or a directory inside some other repository) or git cannot read its log
+# (no commits). 3: no such blob, but the clone is shallow, so its history may stop
+# before that version. The blob is hashed with --no-filters: the project's raw bytes.
+_bl333_matrix_in_history() {
+  local rel="$1" dst="$2" top="" blob="" hit=""
+  top="$(git -C "$ORCHESTRATOR_ROOT" rev-parse --show-toplevel 2>/dev/null)" && [ "$top" -ef "$ORCHESTRATOR_ROOT" ] || return 2   # BL-333-MATRIX-HISTORY-ROOT
+  blob="$(git -C "$ORCHESTRATOR_ROOT" hash-object --no-filters -- "$dst" 2>/dev/null)" && hit="$(git -C "$ORCHESTRATOR_ROOT" log --reverse --format=%h --find-object="$blob" -- "$rel" 2>/dev/null)" || return 2   # BL-333-MATRIX-HISTORY-READ
+  [ -n "$hit" ] || { [ "$(git -C "$ORCHESTRATOR_ROOT" rev-parse --is-shallow-repository 2>/dev/null)" = true ] && return 3; return 1; }   # BL-333-MATRIX-HISTORY-MISS
+  printf '%s\n' "$hit" | sed -n 1p   # BL-333-MATRIX-HISTORY-SAY
+}
+
+# _bl394_needs_archive <rel> <dst> — `## BL-394:` rc 0 iff the project's copy
+# <dst> (an ABSOLUTE path) of the shipped script <rel> must be kept before a sync
+# replaces it with the framework's (callers have already found the two differ).
+# Karl's ruling O1 (2026-12-10): keep an edited copy. With a currency.files{}
+# row, the row decides: a copy whose sha equals it (what the project last
+# received) is replaced with no backup, and any other copy — an older shipped
+# version restored on purpose included — is kept, because the freshness check
+# names it a local edit that "a sync would archive-and-replace" (Karl's ruling
+# Q1, 2026-12-14). With NO row (no currency block, an untracked file) the
+# framework's history decides: bytes that are a version of <rel> it shipped
+# (_bl333_matrix_in_history rc 0) are replaced with no backup, so a project with
+# no block, whose scripts never get rows, is not backed up on every sync; bytes
+# it never shipped, or no history this sync can read (rc 1, 2 or 3), are kept.
+# The history lookup runs git -C in the framework, where a relative <dst> would
+# name the framework's own file.
+# Needs lib/currency-manifest.sh: --sync-framework sources it up front; the
+# other callers of the BL-088 loop (`## BL-398:`) load it here, on first use.
+_bl394_needs_archive() {
+  local rel="$1" dst="$2" row="" disk=""
+  [ -f "$dst" ] || return 1   # BL-394-NOTHING-TO-KEEP
+  # shellcheck source=/dev/null
+  command -v soif_currency_file_field >/dev/null 2>&1 || . "$SCRIPT_DIR/lib/currency-manifest.sh"   # BL-398-NEEDS-LIB
+  row="$(soif_currency_file_field "$PROJECT_ROOT/.claude/manifest.json" "$rel" sha256)" || row=""
+  row="${row#\\}"   # a row stamped before `## BL-363:` can carry shasum's `\` prefix
+  disk="$(soif_currency_sha256 "$dst")" || disk=""
+  if [ -n "$row" ] && [ "$row" = "$disk" ]; then return 1; fi   # BL-394-UNEDITED
+  if [ -z "$row" ] && _bl333_matrix_in_history "$rel" "$dst" >/dev/null; then return 1; fi   # BL-394-SHIPPED-BYTES
+  return 0
+}
+
+# _bl398_bak_name <file> — `## BL-398:` the name a dated backup of <file> takes:
+# <file>.bak.<YYYY-MM-DD>, or .bak.<YYYY-MM-DD>.2, .3, … when that name is taken
+# (a file, a directory, or a link, live or dangling), so an earlier backup is
+# never overwritten. The one naming rule for every upgrade backup: the script
+# sync and the BL-088 loop (through _bl398_keep_bak), the reference-doc
+# overwrite and the tool-matrix update (Karl's ruling V1).
+_bl398_bak_name() {
+  local f="$1" day="" bak="" n=1
+  day="$(date -u +%Y-%m-%d)"
+  bak="$f.bak.$day"
+  while [ -e "$bak" ] || [ -L "$bak" ]; do n=$((n + 1)); bak="$f.bak.$day.$n"; done   # BL-394-BAK-NO-CLOBBER
+  printf '%s\n' "$bak"
+}
+
+# _bl398_keep_bak <file> — keep a verified, no-clobber, dated backup of <file>
+# beside it. Prints the backup's path either way; rc 0 when the copy landed and
+# re-reads byte-identical (_bl099_write_ok), rc 1 when it did not, after removing
+# whatever fragment the failed copy left. The caller refuses the replace on rc 1.
+_bl398_keep_bak() {
+  local f="$1" bak="" rc=0
+  bak="$(_bl398_bak_name "$f")"
+  printf '%s\n' "$bak"
+  cp "$f" "$bak" 2>/dev/null || rc=$?
+  if _bl099_write_ok "$rc" "$f" "$bak"; then return 0; fi   # BL-398-BAK-KEEP
+  rm -f "$bak" 2>/dev/null || true
+  return 1
+}
+
 _run_idempotent_backfill() {
 # BL-177-BACKFILL-GUARD — structural, whatever the caller: no project root, or
 # a root with neither project marker, and the backfill writes nothing. Before
@@ -1059,14 +1146,25 @@ _run_idempotent_backfill() {
       if [ -e "$_bl088_dst" ] && [ "$_bl088_src" -ef "$_bl088_dst" ]; then
         continue
       fi
-      # `## BL-394:` on --sync-framework, a copy that must be kept before it is
-      # replaced (_bl394_needs_archive) is left to the script sync, which runs
-      # next, keeps it as a verified dated .bak, and refuses the replacement when
-      # it cannot; every script in this list is in the set the script sync copies.
-      # Other callers of this backfill copy it as before (`## BL-394:` residual).
-      if [ "$SYNC_FRAMEWORK" = true ] && ! cmp -s "$_bl088_src" "$_bl088_dst" 2>/dev/null \
+      # `## BL-394:` a copy that must be kept before it is replaced
+      # (_bl394_needs_archive). On --sync-framework it is left to the script sync,
+      # which runs next, keeps it as a verified dated .bak, and refuses the
+      # replacement when it cannot; every script in this list is in the set the
+      # script sync copies. `## BL-398:` (Karl's ruling U1) every other caller —
+      # --backfill-only, a tier change — keeps it here, through the same
+      # _bl398_keep_bak. A backup that does not land STOPS the upgrade: this
+      # subshell exits 1, and the caller's errexit ends the run with it. On a tier
+      # change that is before any change of track, deployment or mode (this
+      # backfill runs ahead of all of it), so the same command re-run after the
+      # fix finishes the job.
+      _bl088_bak=""
+      if ! cmp -s "$_bl088_src" "$_bl088_dst" 2>/dev/null \
          && _bl394_needs_archive "scripts/$_bl088_rel" "$PROJECT_ROOT/$_bl088_dst"; then
-        continue   # BL-394-BACKFILL-DEFER
+        [ "$SYNC_FRAMEWORK" != true ] || continue   # BL-394-BACKFILL-DEFER
+        if ! _bl088_bak="$(_bl398_keep_bak "$PROJECT_ROOT/$_bl088_dst")"; then   # BL-398-BACKFILL-KEEP
+          print_fail "REFUSING to replace scripts/$_bl088_rel — could not write a verified backup of the copy it would replace at ${_bl088_bak#"$PROJECT_ROOT"/}. Your copy is untouched, and the upgrade stops here; fix the destination (permissions / disk space) and re-run the same command."
+          exit 1   # BL-398-BACKFILL-REFUSE
+        fi
       fi
       # `## BL-377:` fix bullet 4, option A (Karl, 2026-12-01). This copy can
       # bring a test-file classifier the project's test-debt baseline was not
@@ -1084,12 +1182,13 @@ _run_idempotent_backfill() {
       case "$_bl088_rel" in
         run-phase3-validation.sh) chmod +x "$_bl088_dst" ;;  # exec'd by the gate
       esac
-      print_ok "scripts/$_bl088_rel backfilled (BL-088 source-closure)"
+      if [ -n "$_bl088_bak" ]; then print_ok "scripts/$_bl088_rel backfilled (BL-088 source-closure) — the copy it replaced is kept as ${_bl088_bak#"$PROJECT_ROOT"/}"   # BL-398-BACKFILL-SAY
+      else print_ok "scripts/$_bl088_rel backfilled (BL-088 source-closure)"; fi
       if [ "$_bl088_classifier_changed" -eq 1 ] && [ -f .claude/test-debt.json ]; then   # BL-377-REBASELINE-TESTDEBT
         _bl377_rebaseline_note
       fi
     done
-    unset _bl088_rel _bl088_src _bl088_dst _bl088_list _bl088_classifier_changed
+    unset _bl088_rel _bl088_src _bl088_dst _bl088_list _bl088_classifier_changed _bl088_bak
   fi
 )
 }
@@ -1220,32 +1319,7 @@ _bl099_replace_region() {
   fi
 }
 
-# _bl394_needs_archive <rel> <dst> — `## BL-394:` rc 0 iff the project's copy
-# <dst> (an ABSOLUTE path) of the shipped script <rel> must be kept before a sync
-# replaces it with the framework's (callers have already found the two differ).
-# Karl's ruling O1 (2026-12-10): keep an edited copy. With a currency.files{}
-# row, the row decides: a copy whose sha equals it (what the project last
-# received) is replaced with no backup, and any other copy — an older shipped
-# version restored on purpose included — is kept, because the freshness check
-# names it a local edit that "a sync would archive-and-replace" (Karl's ruling
-# Q1, 2026-12-14). With NO row (no currency block, an untracked file) the
-# framework's history decides: bytes that are a version of <rel> it shipped
-# (_bl333_matrix_in_history rc 0) are replaced with no backup, so a project with
-# no block, whose scripts never get rows, is not backed up on every sync; bytes
-# it never shipped, or no history this sync can read (rc 1, 2 or 3), are kept.
-# The history lookup runs git -C in the framework, where a relative <dst> would
-# name the framework's own file.
-# Needs lib/currency-manifest.sh, which only --sync-framework sources.
-_bl394_needs_archive() {
-  local rel="$1" dst="$2" row="" disk=""
-  [ -f "$dst" ] || return 1   # BL-394-NOTHING-TO-KEEP
-  row="$(soif_currency_file_field "$PROJECT_ROOT/.claude/manifest.json" "$rel" sha256)" || row=""
-  row="${row#\\}"   # a row stamped before `## BL-363:` can carry shasum's `\` prefix
-  disk="$(soif_currency_sha256 "$dst")" || disk=""
-  if [ -n "$row" ] && [ "$row" = "$disk" ]; then return 1; fi   # BL-394-UNEDITED
-  if [ -z "$row" ] && _bl333_matrix_in_history "$rel" "$dst" >/dev/null; then return 1; fi   # BL-394-SHIPPED-BYTES
-  return 0
-}
+# _bl394_needs_archive is defined above _run_idempotent_backfill (`## BL-398:`).
 
 # (e) SCRIPT SYNC — copy the mechanically-derived init.sh shipped set
 # framework→project; one line per CHANGED file only; source-mode mirrored.
@@ -1264,12 +1338,12 @@ _bl394_needs_archive() {
 # archive-and-replace it"), when _bl394_needs_archive says so: as a dated
 # <file>.bak.<YYYY-MM-DD> (.bak.<YYYY-MM-DD>.2, .3, … when that name is taken,
 # never overwritten), written and verified through _bl099_write_ok before the
-# copy. A backup that does not land refuses the replacement: [FAIL], the copy
-# untouched, DOC_APPLY_FAILED → non-zero exit. The BL-088 backfill leaves such a
-# copy to this step (# BL-394-BACKFILL-DEFER).
+# copy (_bl398_keep_bak, the one implementation it shares with the BL-088 loop). A
+# backup that does not land refuses the replacement: [FAIL], the copy untouched,
+# DOC_APPLY_FAILED → non-zero exit. On --sync-framework the BL-088 backfill
+# leaves such a copy to this step (# BL-394-BACKFILL-DEFER).
 _bl099_sync_scripts() {
-  local shipped rel src dst changed=0 total=0 synced=0 rc bak="" n=1 day=""
-  day="$(date -u +%Y-%m-%d)"
+  local shipped rel src dst changed=0 total=0 synced=0 rc bak=""
   print_step "Vendored script set — sync from framework"
   shipped="$(soif_parse_shipped_scripts "$ORCHESTRATOR_ROOT/init.sh" "$ORCHESTRATOR_ROOT/scripts")"
   while IFS= read -r rel; do
@@ -1289,11 +1363,7 @@ _bl099_sync_scripts() {
     mkdir -p "$(dirname "$dst")"
     bak=""
     if _bl394_needs_archive "$rel" "$dst"; then   # BL-394-ARCHIVE-WHEN
-      bak="$dst.bak.$day"; n=1
-      while [ -e "$bak" ] || [ -L "$bak" ]; do n=$((n + 1)); bak="$dst.bak.$day.$n"; done   # BL-394-BAK-NO-CLOBBER
-      rc=0; cp "$dst" "$bak" 2>/dev/null || rc=$?
-      if ! _bl099_write_ok "$rc" "$dst" "$bak"; then   # BL-394-BAK-VERIFY
-        rm -f "$bak" 2>/dev/null || true
+      if ! bak="$(_bl398_keep_bak "$dst")"; then   # BL-394-BAK-VERIFY
         print_fail "  REFUSING to replace $rel — could not write a verified backup of the copy it would replace at ${bak#"$PROJECT_ROOT"/}. Your copy is untouched; fix the destination (permissions / disk space) and re-run."
         DOC_APPLY_FAILED=true   # BL-394-REFUSE-EXIT
         continue                # BL-394-REFUSE-UNTOUCHED
@@ -1602,9 +1672,10 @@ _bl099_overwrite_consent() {
 # T-doc-overwrite-write-silently-fails-is-caught, which drives a stub `cp` that
 # exits 0 and copies nothing — the only fixture where the byte re-read is the sole
 # thing standing between the operator and a false [OK].
-_bl099_write_ok() {
-  [ "$1" -eq 0 ] && cmp -s "$2" "$3"
-}
+#
+# The function itself is defined above _run_idempotent_backfill (`## BL-398:`: the
+# BL-088 loop verifies its backups through it on --backfill-only and a tier change,
+# which run the backfill long before this point of the file).
 
 # Reference-doc apply (the 7 VERBATIM docs/reference/*.md only — rendered docs
 # never reach here, see # BL-099-DOC-GUARD).
@@ -1684,7 +1755,7 @@ _bl099_doc_apply() {
       print_ok "    wrote sidecar $pfile.new (your file untouched — review + rename to apply)." ;;
     o|overwrite)
       _bl099_overwrite_consent "    Overwrite $label in place (a dated .bak backup is kept)? [y/N]" || { print_info "    skipped $label — in-place overwrite NOT confirmed (interactive: answer y; non-interactive: pass --confirm-doc-overwrite). Your file is untouched."; return 0; }  # BL-099-CONFIRM: the destructive in-place overwrite is gated on an explicit second consent — interactive prompt (default N) or the declared --confirm-doc-overwrite. Deleting this line lets an UNCONFIRMED overwrite through; T-mutation-confirm proves it.
-      bak="$pfile.bak.$(date -u +%Y-%m-%d)"
+      bak="$(_bl398_bak_name "$pfile")"   # BL-398-DOC-BAK-NAME
       # NEVER overwrite unbacked: write + verify the backup BEFORE touching the
       # original. A read-only docs/ dir still permits truncating an existing
       # file, so a failed `cp` here is exactly the case that must refuse.
@@ -1810,23 +1881,9 @@ _bl099_doc_drift() {
 # templates/tool-matrix/ (an adopted one) is left without one — a copy made here
 # would freeze — and is told which copy check-versions.sh reads instead
 # (_bl333_matrix_none_notice).
-
-# _bl333_matrix_in_history <rel> <dst> — are <dst>'s bytes a version of <rel> the
-# framework itself shipped? 0, printing the OLDEST commit `git log --find-object`
-# lists — the one that committed those bytes, not the one that later replaced
-# them: yes. 1: the framework's history of <rel> holds no such blob (the pathspec
-# matters: the same bytes shipped as another file are no match). 2: there is no
-# history to read — the framework is not a git checkout of its own (an unpacked
-# archive, or a directory inside some other repository) or git cannot read its log
-# (no commits). 3: no such blob, but the clone is shallow, so its history may stop
-# before that version. The blob is hashed with --no-filters: the project's raw bytes.
-_bl333_matrix_in_history() {
-  local rel="$1" dst="$2" top="" blob="" hit=""
-  top="$(git -C "$ORCHESTRATOR_ROOT" rev-parse --show-toplevel 2>/dev/null)" && [ "$top" -ef "$ORCHESTRATOR_ROOT" ] || return 2   # BL-333-MATRIX-HISTORY-ROOT
-  blob="$(git -C "$ORCHESTRATOR_ROOT" hash-object --no-filters -- "$dst" 2>/dev/null)" && hit="$(git -C "$ORCHESTRATOR_ROOT" log --reverse --format=%h --find-object="$blob" -- "$rel" 2>/dev/null)" || return 2   # BL-333-MATRIX-HISTORY-READ
-  [ -n "$hit" ] || { [ "$(git -C "$ORCHESTRATOR_ROOT" rev-parse --is-shallow-repository 2>/dev/null)" = true ] && return 3; return 1; }   # BL-333-MATRIX-HISTORY-MISS
-  printf '%s\n' "$hit" | sed -n 1p   # BL-333-MATRIX-HISTORY-SAY
-}
+#
+# _bl333_matrix_in_history is defined above _run_idempotent_backfill (`## BL-398:`:
+# the BL-088 loop's _bl394_needs_archive needs it on --backfill-only and a tier change).
 
 # _bl333_matrix_refuse_link <rel> <dst> — the sync never writes a matrix file
 # through a symbolic link, live or dangling: the target can be outside the
@@ -1847,7 +1904,7 @@ _bl333_matrix_refuse_link() {
 _bl333_matrix_update() {
   local rel="$1" src="$2" dst="$3" at="$4" bak="" rc=0 rrc=0
   if [ -L "$dst" ]; then _bl333_matrix_refuse_link "$rel" "$dst"; return 1; fi   # BL-333-UPDATE-NO-LINK
-  bak="$dst.bak.$(date -u +%Y-%m-%d)"   # BL-333-UPDATE-BAK
+  bak="$(_bl398_bak_name "$dst")"   # BL-333-UPDATE-BAK
   if [ "$DRY_RUN" = true ]; then print_info "  [would update] $rel — its bytes match a version the framework shipped (committed in $at), so the current one would replace it, keeping a dated .bak. Every sync replaces such a copy, even one restored on purpose; to keep an older floor, change the file so its bytes match no shipped version."; return 0; fi   # BL-333-UPDATE-DRYRUN
   cp "$dst" "$bak" 2>/dev/null || rc=$?   # BL-333-UPDATE-COPY-OLD
   if ! _bl099_write_ok "$rc" "$dst" "$bak"; then print_fail "  REFUSING to update $rel — could not write a verified backup at $bak. Your copy is untouched."; return 1; fi   # BL-333-UPDATE-VERIFY-BAK
@@ -2785,6 +2842,44 @@ else
   print_info "Non-interactive mode — proceeding with upgrade."
   echo ""
 fi
+
+# ================================================================
+# Pre-backup of the helpers replaced after the commit (`## BL-398:`)
+# ================================================================
+# The BL-046 helper libs and the BL-320 helper refresh (pending-approval.sh,
+# lint-uat-scenarios.sh, hooks/bypass-detector.sh) are copied at
+# the END of this path, after the tier change is committed — where a refused
+# backup could not be re-run: the same command then stops at "No changes
+# needed". Karl's ruling S1: each copy there that _bl394_needs_archive says must
+# be kept is backed up HERE instead, through _bl398_keep_bak, before the first
+# tier mutation (the snapshot below) and after every exit that never reaches
+# those copies (--sync-framework, --plan, --backfill-only, a refused
+# validation, "No changes needed", a declined confirmation). A backup that does
+# not land refuses and exits 1 with nothing about the tier changed, so the same
+# command re-run after the fix does the whole upgrade. The copies stay where
+# they are, and the copy steps below only copy: every path that reaches them
+# has passed through this one, so they never archive a second time
+# (`# BL-398-COPY-NO-REARCHIVE`). If the tier change rolls back after this,
+# the backup stays (ruled acceptable). Run in a subshell: _bl394_needs_archive
+# may source lib/currency-manifest.sh, which this path otherwise never loads.
+_BL398_HELPER_LIBS="helpers-core.sh helpers-full.sh"
+_BL398_HELPERS="pending-approval.sh lint-uat-scenarios.sh hooks/bypass-detector.sh"
+_bl398_pre_backup() {
+  local rel="" src="" dst="" bak="" lib=""
+  for rel in $_BL398_HELPERS $(for lib in $_BL398_HELPER_LIBS; do printf 'lib/%s ' "$lib"; done); do
+    src="$SCRIPT_DIR/$rel"; dst="$PROJECT_ROOT/scripts/$rel"
+    [ -f "$src" ] && [ -f "$dst" ] || continue
+    if [ "$src" -ef "$dst" ] || cmp -s "$src" "$dst"; then continue; fi
+    _bl394_needs_archive "scripts/$rel" "$dst" || continue   # BL-398-PRE-WHEN
+    if ! bak="$(_bl398_keep_bak "$dst")"; then   # BL-398-PRE-BAK
+      print_fail "REFUSING to upgrade — could not write a verified backup of scripts/$rel at ${bak#"$PROJECT_ROOT"/}; this upgrade replaces that file after its commit. Your copy is untouched and nothing about the tier has changed; fix the destination (permissions / disk space) and re-run the same command."
+      return 1   # BL-398-PRE-REFUSE
+    fi
+    print_ok "scripts/$rel is kept as ${bak#"$PROJECT_ROOT"/} — this upgrade replaces it with the framework's copy after its commit"
+  done
+  return 0
+}
+( _bl398_pre_backup ) || exit 1   # BL-398-PRE-EXIT
 
 # ================================================================
 # Atomic mutation block: snapshot → mutate → commit OR rollback
@@ -4102,14 +4197,16 @@ fi
 # error out with "file not found." Ship the two new files before the
 # script refresh below, so the refreshed callers find them on next run.
 if [ -d scripts/lib ]; then
-  for lib_file in helpers-core.sh helpers-full.sh; do
+  # `## BL-398:` the list _bl398_pre_backup backed up before the commit; this
+  # step only copies (it never archives a second time).
+  for lib_file in $_BL398_HELPER_LIBS; do
     src="$SCRIPT_DIR/lib/$lib_file"
     dst="scripts/lib/$lib_file"
     if [ -f "$src" ]; then
       if [ "$src" -ef "$dst" ]; then
         : # no-op (same file)
       else
-        cp "$src" "$dst"
+        cp "$src" "$dst"   # BL-398-COPY-NO-REARCHIVE
         print_ok "scripts/lib/$lib_file installed (BL-046 helpers.sh split)"
       fi
     fi
@@ -4121,7 +4218,7 @@ print_step "Refreshing framework helper scripts (BL-009, BL-015)"
 # approval question; it moves with pending-approval.sh, or the project keeps
 # raising a bypass question the Development Guardrails 4.4.0 cannot answer.
 if [ -d scripts ]; then
-  for helper in pending-approval.sh lint-uat-scenarios.sh hooks/bypass-detector.sh; do   # BL-320-UP-DETECTOR
+  for helper in $_BL398_HELPERS; do   # BL-320-UP-DETECTOR
     if [ -f "$SCRIPT_DIR/$helper" ]; then
       mkdir -p "scripts/$(dirname "$helper")"
       # When invoked as `bash scripts/upgrade-project.sh` from the project root,

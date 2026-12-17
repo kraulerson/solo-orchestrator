@@ -29953,7 +29953,7 @@ decides only for a file with no row — Karl's ruling Q1 (2026-12-14): an owner 
 version after its row was recorded is told it is a local edit, so the sync keeps it. A project with no currency block
 has no rows and gets no such notice; its scripts holding shipped versions are replaced with no backup, instead of
 every changed script being backed up on every sync. So the freshness check's "a sync would archive-and-replace it"
-holds for every class-M row it names, with two exceptions. In `## BL-395:`'s state (a stale row, the disk equal to the
+holds for every script row it names, with two exceptions. In `## BL-395:`'s state (a stale row, the disk equal to the
 framework's copy) the notice fires and the sync, finding nothing to copy, does nothing. And a class-T row, a reference
 doc, is replaced only under `--apply-doc-updates overwrite --confirm-doc-overwrite`, through its own dated backup.
 `_bl099_sync_scripts` writes `<file>.bak.<YYYY-MM-DD>`, the name the reference-doc overwrite and the tool-matrix
@@ -30075,3 +30075,62 @@ summary with the plan instead of trusting memory.
 
 **Open questions for the design.** Where the template lives; the gate's predicate; how a mid-build re-plan is
 recorded; how it interacts with the delta track after v1.0 (`docs/builders-guide.md` Step 4.6).
+
+## BL-398: upgrade paths other than `--sync-framework` replace an edited framework script with no backup, and two doc backups overwrite each other on the same day
+
+**Logged:** 2026-12-17 (`## BL-394:` residuals 1 and 2; Karl's rulings U1 and V1 of 2026-12-10, S1 of 2026-12-17)
+**Category:** Defect (upgrade — an owner's local edit to a shipped file is lost)
+**Severity:** Medium — the edit is overwritten with no copy kept, on paths an operator runs routinely
+**Status:** Open — fix on branch `fix/bl398-backup-other-writers`.
+
+**What.** `## BL-394:` made `--sync-framework` keep a verified dated backup before replacing a framework script the
+owner had edited. Three other writers still replaced such a copy outright: the BL-088 source-closure loop in
+`_run_idempotent_backfill` on `--backfill-only` and on a tier change; the BL-046 install of `scripts/lib/helpers-core.sh`
+and `helpers-full.sh`; and the helper refresh of `scripts/pending-approval.sh`, `scripts/lint-uat-scenarios.sh` and
+`scripts/hooks/bypass-detector.sh` (`# BL-320-UP-DETECTOR`). Separately, the reference-doc overwrite
+(`--apply-doc-updates overwrite`) and the tool-matrix update (`# BL-333-UPDATE-BAK`) named their backup
+`<file>.bak.<YYYY-MM-DD>` with no collision handling, so a second same-day write replaced the first backup.
+
+**Rulings.** U1: every one of those writers keeps a backup first, and a backup that cannot be written STOPS the upgrade
+— refuse, loud, re-runnable. V1: the doc and tool-matrix backups take the same no-clobber numbering as script backups.
+S1: the BL-046 install and the helper refresh run after a tier change has been committed, where a refusal could not be
+finished by re-running the same command (it would answer "No changes needed"), so their backups are taken before the
+tier mutation; the copies stay where they are, and a spare `.bak` after a rolled-back tier change is accepted.
+
+**Fix (this branch).**
+- One backup primitive. `_bl398_bak_name` picks `<file>.bak.<YYYY-MM-DD>`, then `.2`, `.3`, … (the loop keeps
+  `# BL-394-BAK-NO-CLOBBER`); `_bl398_keep_bak` copies, verifies through `_bl099_write_ok` and removes a fragment that
+  did not verify (`# BL-398-BAK-KEEP`). `_bl099_sync_scripts` now calls it, with its messages and markers unchanged.
+- `_bl099_write_ok`, `_bl333_matrix_in_history` and `_bl394_needs_archive` are defined before `_run_idempotent_backfill`,
+  which `--backfill-only` and a tier change call before the old definitions were reached; `_bl394_needs_archive` loads
+  `lib/currency-manifest.sh` on first use (`# BL-398-NEEDS-LIB`). The predicate is unchanged, including `## BL-394:`'s
+  Q1 rule that the history shortcut applies only to a file with no `currency.files{}` row.
+- BL-088 loop: still deferred to the script sync on `--sync-framework` (`# BL-394-BACKFILL-DEFER`); otherwise a copy the
+  predicate says to keep is backed up first (`# BL-398-BACKFILL-KEEP`), the `[OK]` line names the backup
+  (`# BL-398-BACKFILL-SAY`), and a failed backup is a `[FAIL] REFUSING…` line and `exit 1` (`# BL-398-BACKFILL-REFUSE`).
+  The loop runs before "Reading current project state", so a refused tier change has changed no tier; idempotent
+  backfill blocks that ran before it (for example `.gitignore`, `.claude/skills/`) and closure scripts earlier in the
+  list have been written, and the same command re-run finishes the job.
+- Helper pre-backup: `_bl398_pre_backup`, called as `( _bl398_pre_backup ) || exit 1` (`# BL-398-PRE-EXIT`) after the
+  interactive confirmation and before the atomic mutation block. By that point `--sync-framework`, `--plan`,
+  `--backfill-only`, "No changes needed" and a declined confirmation have all exited. It backs up each of the five
+  helper files whose source differs and which the predicate says to keep (`# BL-398-PRE-WHEN`, `# BL-398-PRE-BAK`) and
+  refuses on a failed backup (`# BL-398-PRE-REFUSE`). The copy steps only copy (`# BL-398-COPY-NO-REARCHIVE`); the
+  five-file list lives in `_BL398_HELPER_LIBS` and `_BL398_HELPERS`, which both the pre-backup and the copy loops read.
+- V1: the doc overwrite (`# BL-398-DOC-BAK-NAME`) and `# BL-333-UPDATE-BAK` take their name from `_bl398_bak_name`;
+  their copy, verify and put-back lines are unchanged.
+
+**Tests.** New suite `tests/test-bl398-backup-other-writers.sh`, 12 cases (B1–B6, V1–V2, H1–H4), lands in the `rest`
+leg; `tests/test-upgrade-sync-framework.sh` gains no case (`## BL-397:`), only an updated description of
+`t_bl394_backfill_only_unchanged`. On the pre-change code the first eleven ran 3 passed, 8 failed (B5, H3 and H4 are
+controls that pass there); all twelve pass after. B6 drives a stub `cp` that half-writes a backup and fails, the only
+fixture in which a fragment exists, so it is what pins the fragment removal in `_bl398_keep_bak`. The mutation proofs,
+one or more per new marker, are listed in the pull request.
+
+**Residuals.**
+- `verify-install.sh` and `resolve-tools.sh` run between the helper pre-backup and the copies; if either rewrote one of
+  the five helpers, the copy would replace those bytes with no backup. Neither does today.
+- The BL-088 loop's refusal reaches the caller as the subshell's non-zero status; both call sites are plain statements
+  under `set -e`, which is what stops the upgrade.
+- When a later helper's pre-backup refuses, the earlier helpers were already backed up; the re-run backs them up again
+  as `.bak.<YYYY-MM-DD>.2` with the same bytes. Harmless, and left so.
