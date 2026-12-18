@@ -699,6 +699,7 @@ jobs:
             tests/test-bl356-ledger-project-dir.sh
             tests/test-bl374-run-limited-wiring.sh
             tests/test-bl398-backup-other-writers.sh
+            tests/test-bl395-stale-row-repair.sh
           )
 
           # ── BL-190 shard pins ──────────────────────────────────────────
