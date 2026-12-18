@@ -393,6 +393,9 @@ soif_currency_stamp() {
 #   ledger before hashing) and _soif_currency_files_json, and that row REPLACES
 #   any it had, so a refreshed file's recorded sha is the bytes the sync just
 #   wrote. A path not in the ledger is never touched (`# BL-337-WRITTEN-ONLY`).
+#   One deliberate exception feeds it a ledger of files the run did NOT write:
+#   `## BL-395:`'s repair of a stale row whose file already holds the
+#   framework's copy (`# BL-395-ROW-REPAIR`, in upgrade-project.sh).
 #   A manifest with no `currency` block is left alone: the block is written
 #   once, at a birth, and a sync is not one (`# BL-337-NO-BACKFILL`). Prints
 #   the number of rows written;
@@ -416,6 +419,31 @@ soif_currency_record_written() {
   jq -e --argjson rows "$rows" '. as $m | all($rows | to_entries[]; $m.currency.files[.key] == .value)' "$manifest" >/dev/null 2>&1 \
     || { printf 'soif_currency_record_written: the rows did not land in %s\n' "$manifest" >&2; return 1; }
   printf '%s\n' "$n"
+}
+
+# soif_currency_stale_rows <manifest> <init_file> <framework_dir> \
+#                          <project_dir> <candidates>
+#   `## BL-395:` of <candidates> (project-relative paths, one per line), print
+#   each that HAS a files{} row whose sha256 is not the file's bytes on disk,
+#   hashed by the record writer's own _soif_currency_mt_files_tsv. A candidate
+#   with no row is never printed: a repair is not a backfill
+#   (`# BL-337-WRITTEN-ONLY`). A row's leading `\` from before `## BL-363:` is
+#   stripped before comparing. A manifest with no `currency` block prints
+#   nothing. rc 1 with a message when the rows cannot be hashed or compared.
+soif_currency_stale_rows() {
+  local manifest="$1" init_file="$2" fw_dir="$3" proj_dir="$4" cands="$5"
+  local has="" tsv=""
+  if [ -z "$cands" ] || [ ! -f "$manifest" ]; then return 0; fi
+  has="$(jq -r 'if (.currency | type) == "object" then "yes" else "no" end' "$manifest" 2>/dev/null)" \
+    || { printf 'soif_currency_stale_rows: cannot read %s\n' "$manifest" >&2; return 1; }
+  if [ "$has" != yes ]; then return 0; fi
+  tsv="$(_soif_currency_mt_files_tsv "$init_file" "$fw_dir" "$proj_dir" "$cands")" || return 1
+  [ -n "$tsv" ] || return 0
+  # The row exists, and its sha is not the disk's (`# BL-395-ROW-STALE`).
+  printf '%s\n' "$tsv" | jq -Rr --slurpfile m "$manifest" \
+    'split("\t") | select(length >= 2) | .[0] as $p | .[1] as $s | $m[0].currency.files[$p].sha256 as $r
+     | select($r != null) | select(($r | ltrimstr("\\")) != $s) | $p' \
+    || { printf 'soif_currency_stale_rows: could not compare the rows in %s with the disk\n' "$manifest" >&2; return 1; }   # BL-395-ROW-STALE
 }
 
 # ── Readers ──────────────────────────────────────────────────────────────────

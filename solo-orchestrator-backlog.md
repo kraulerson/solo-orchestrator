@@ -30030,7 +30030,8 @@ byte-identical, GREEN: dropping the empty-row test, and removing the arm.
 **Logged:** 2026-12-10 (`## BL-393:`'s confirmation review)
 **Category:** Defect (Currency System, existing projects)
 **Severity:** Medium — `--plan` cannot stage anything in an affected project, with a cause that points the wrong way
-**Status:** Open
+**Status:** Open — R1 repair on branch `fix/bl395-stale-row-repair` (Fix section below); the `--plan` message is not
+changed.
 
 **What.** Before `## BL-393:`, `--sync-framework` refreshed shipped scripts without updating their `currency.files{}`
 rows. A project that synced a changed enforcement script after its currency birth (for example
@@ -30051,6 +30052,38 @@ state and says so with the repair, instead of the misleading cause. Either is a 
 `# BL-337-WRITTEN-ONLY` and needs Karl's ruling.
 
 Karl ruled R1 (2026-12-10): the narrow automatic repair.
+
+**Fix (R1, this branch).** `--sync-framework` rewrites a row only when all three hold: the file is a shipped script with
+a `currency.files{}` row, the row's sha (one leading `\` stripped) differs from the disk's, and the disk is
+byte-identical to the framework's copy this sync installs (`# BL-395-DISK-IS-FRAMEWORK`).
+`soif_currency_stale_rows` (`scripts/lib/currency-manifest.sh`, `# BL-395-ROW-STALE`) hashes the candidates with the
+record writer's own helper and lists the rows that differ; `_bl395_repair_stale_rows` hands that list to
+`soif_currency_record_written` as its ledger, so a repaired row is the writer's own row (`# BL-395-ROW-REPAIR`, the
+stated exception to `# BL-337-WRITTEN-ONLY`). It runs before the backfill and the script copy
+(`# BL-395-REPAIR-BEFORE-WRITES`), on the bytes the project held when the sync started: a file this run copies
+differs from the framework at that point, so it is recorded by `## BL-393:`'s writer and never counted as a repair.
+No row is created for a file that has none, a real local edit (disk ≠ framework) is left to `## BL-394:`'s backup and
+replace, `--dry-run` writes nothing and prints `[would repair]` (`# BL-395-DRYRUN`), and each repaired row is named
+with a summary count. A writer failure, or a row count other than the stale list's, is a `[FAIL]` line and its own
+flag (`# BL-395-REPAIR-FAIL`); the closing line names the repair, and the sync exits 1.
+
+New suite `tests/test-bl395-stale-row-repair.sh`, 7 cases: R1 reproduces the entry's measurement (`--plan` rc 1,
+`I11 item produced an EMPTY full diff`, `fw-drift:scripts/run-phase3-validation.sh`) and shows the sync repair it and
+the next `--plan` stage; R2 a real edit (row current or stale) backed up and replaced, never repaired; R3 no row
+created; R4 `--dry-run`; R5 a non-I11 script, whose false local-edit and drift items are gone after the repair; R6 a
+project with no currency block; R7 the writer failing. On `e1af88b3` R1–R7 ran 3 passed, 4 failed (R2, R3 and R6 are
+controls); all seven pass after. Mutation proofs, each red and then restored byte-identical and green: dropping the
+row-exists select (R3), the row-differs select (R1, R2, R3), or the disk-is-framework `cmp` (R2); the dry-run guard
+(R4); the writer call (R1, R5); the call site (R1, R4, R5); the repair's own failure flag and its arm of the exit
+check (R7 both).
+
+**Residuals.**
+- `--plan` run before any sync still aborts with the misleading cause (`_soif_plan_payload_abort` names a missing diff
+  arm). The repair heals the state on the next sync; the message is unchanged.
+- Shipped scripts only: stale rows on reference docs, skills and templates are not repaired; widening it needs a ruling
+  on what "the copy this sync installs" is for a doc.
+- When upstream changes the script in the same sync that first meets the stale row, the disk no longer equals the
+  framework, so `## BL-394:` keeps one backup it does not need (its residual, unchanged).
 
 ## BL-396: Generated projects have no durable, ordered build plan
 
@@ -30141,7 +30174,7 @@ branch's own run before merging.
 **Logged:** 2026-12-17 (`## BL-394:` residuals 1 and 2; Karl's rulings U1 and V1 of 2026-12-10, S1 of 2026-12-17)
 **Category:** Defect (upgrade — an owner's local edit to a shipped file is lost)
 **Severity:** Medium — the edit is overwritten with no copy kept, on paths an operator runs routinely
-**Status:** Open — fix on branch `fix/bl398-backup-other-writers`.
+**Status:** Closed — shipped 2026-12-17 (PR #555, commit `dee15dfb`, merge `e1af88b3`).
 
 **What.** `## BL-394:` made `--sync-framework` keep a verified dated backup before replacing a framework script the
 owner had edited. Three other writers still replaced such a copy outright: the BL-088 source-closure loop in

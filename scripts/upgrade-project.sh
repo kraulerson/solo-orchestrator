@@ -135,6 +135,9 @@ DOC_APPLY_FAILED=false
 # whether recording them in currency.files{} failed (also a non-zero exit).
 SYNC_WRITTEN=""
 CURRENCY_RECORD_FAILED=false
+# `## BL-395:` whether repairing stale currency.files{} rows failed — its own flag,
+# so the closing line names the repair and not "the files it wrote".
+CURRENCY_REPAIR_FAILED=false
 
 # BL-018: BL-016-style structured error helper (summary + reason + action + context).
 _upgrade_fail() {
@@ -2036,6 +2039,9 @@ _bl099_stamp_pin() {
 # writer, so the freshness check watches it with the right sha and --plan stops
 # naming it as an untracked copy. Nothing it left alone is recorded
 # (`# BL-337-WRITTEN-ONLY`), and a project with no currency block gains none.
+# One deliberate exception, earlier in the run: `## BL-395:`'s repair of a
+# stale row whose file already holds the framework's copy
+# (`# BL-395-ROW-REPAIR`, _bl395_repair_stale_rows).
 # The rows hash the bytes on disk, which equal the framework's working tree when
 # written. The pin names that tree's HEAD, marked -dirty only for changes to
 # TRACKED files: a file untracked in the framework clone is copied and recorded
@@ -2049,7 +2055,7 @@ _bl393_record_currency() {
   n="$(soif_currency_record_written "$mf" "$ORCHESTRATOR_ROOT/init.sh" "$ORCHESTRATOR_ROOT" "$PROJECT_ROOT" "$SYNC_WRITTEN")" || rc=$?
   SYNC_WRITTEN=""
   if [ "$rc" -ne 0 ]; then
-    print_fail "  FAILED to record the files this sync wrote in .claude/manifest.json's currency.files{} (see the message above). They are synced, but the record does not describe them: a newly shipped file is untracked, so the freshness check does not watch it and --plan lists it as an untracked copy; a refreshed file keeps its old sha, so the freshness check reports a local edit and framework drift for it, and --plan refuses to stage when that file is an enforcement script or hook. Re-running the sync does not repair it, because the sync rewrites only files that differ from the framework and these now match; no command records them today."
+    print_fail "  FAILED to record the files this sync wrote in .claude/manifest.json's currency.files{} (see the message above). They are synced, but the record does not describe them: a newly shipped file is untracked, so the freshness check does not watch it and --plan lists it as an untracked copy; a refreshed file keeps its old sha, so the freshness check reports a local edit and framework drift for it, and --plan refuses to stage when that file is an enforcement script or hook. Re-running the sync repairs the refreshed files' rows (BL-395: a row whose file already holds the framework's copy is rewritten), but not the newly shipped files: the sync rewrites only files that differ from the framework, and these now match, so no command records them today."
     CURRENCY_RECORD_FAILED=true   # BL-393-SYNC-RECORD-FAIL
     return 0
   fi
@@ -2081,6 +2087,64 @@ _bl393_ledger_now_current() {
   done <<EOF
 $1
 EOF
+}
+
+# (3a) STALE-ROW REPAIR — `## BL-395:`, Karl's ruling R1 (2026-12-10). Before
+# `## BL-393:` a sync refreshed scripts without moving their rows, so a project
+# can hold a row naming older bytes while the disk holds the framework's current
+# copy. No sync writes that file again until upstream changes it, so BL-393's
+# record never reaches it; meanwhile the freshness check reports a false local
+# edit and drift, and --plan aborts on an enforcement script (an I11 item with
+# an empty diff). A row is rewritten to the disk's sha when all three hold: the
+# file has a row, the row's sha is not the disk's (soif_currency_stale_rows),
+# and the disk's bytes are the framework's copy this sync installs, the tree the
+# new pin names. It is the one exception to `# BL-337-WRITTEN-ONLY`: this run
+# did not write the file, but the row it records is what a write would record,
+# through the same writer. A real local edit (the disk is not the framework's
+# copy) is left to `## BL-394:`'s backup-and-replace; a file with no row gets
+# none; a project with no currency block gets nothing. The scope is the shipped
+# scripts, the set _bl099_sync_scripts installs.
+#
+# Runs before anything writes, so the predicate reads the bytes the project held
+# when the sync started: a file this run copies is never counted as a repair (it
+# was not the framework's copy), and BL-393 records it instead.
+_bl395_repair_stale_rows() {
+  local mf="$PROJECT_ROOT/.claude/manifest.json" rel="" same="" stale="" n="" want=0 rc=0
+  same="$(soif_parse_shipped_scripts "$ORCHESTRATOR_ROOT/init.sh" "$ORCHESTRATOR_ROOT/scripts" | while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    if cmp -s "$ORCHESTRATOR_ROOT/$rel" "$PROJECT_ROOT/$rel" 2>/dev/null; then printf '%s\n' "$rel"; fi   # BL-395-DISK-IS-FRAMEWORK
+  done)" || { rc=$?; printf 'upgrade-project: could not list the shipped scripts (rc %s)\n' "$rc" >&2; }
+  [ "$rc" -ne 0 ] || stale="$(soif_currency_stale_rows "$mf" "$ORCHESTRATOR_ROOT/init.sh" "$ORCHESTRATOR_ROOT" "$PROJECT_ROOT" "$same")" || rc=$?
+  if [ "$rc" -eq 0 ] && [ -n "$stale" ]; then
+    want="$(printf '%s\n' "$stale" | awk 'NF { k++ } END { print k + 0 }')"
+    if [ "$DRY_RUN" = true ]; then   # BL-395-DRYRUN
+      while IFS= read -r rel; do
+        [ -n "$rel" ] || continue
+        print_info "  [would repair] stale currency.files{} row: $rel — the row names other bytes; the disk already holds the framework's copy, so the row would be set to match it."
+      done <<EOF
+$stale
+EOF
+      print_info "[dry-run] would repair $want stale currency.files{} row(s)."
+      return 0
+    fi
+    n="$(soif_currency_record_written "$mf" "$ORCHESTRATOR_ROOT/init.sh" "$ORCHESTRATOR_ROOT" "$PROJECT_ROOT" "$stale")" || rc=$?   # BL-395-ROW-REPAIR
+    if [ "$rc" -eq 0 ] && [ "$n" != "$want" ]; then
+      printf 'upgrade-project: %s stale row(s) found, but the record writer wrote %s\n' "$want" "$n" >&2; rc=1
+    fi
+  fi
+  if [ "$rc" -ne 0 ]; then
+    print_fail "  FAILED to repair the stale currency.files{} rows in .claude/manifest.json (see the message above). Each such row still names bytes other than its file's, so the freshness check reports a local edit and framework drift for it, and --plan refuses to stage when that file is an enforcement script."
+    CURRENCY_REPAIR_FAILED=true   # BL-395-REPAIR-FAIL
+    return 0
+  fi
+  [ -n "$stale" ] || return 0
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    print_ok "  repaired stale currency.files{} row: $rel — the row named other bytes; it now matches the disk, which already holds the framework's copy."
+  done <<EOF
+$stale
+EOF
+  print_ok "  repaired $n stale currency.files{} row(s) whose file already matched the framework."
 }
 
 # Orchestrator for the whole sync flow (steps b–f + docs + pin).
@@ -2135,6 +2199,7 @@ _run_sync_framework() {
   # `## BL-393:` which shipped scripts are not current BEFORE anything writes.
   local bl393_before=""
   [ "$DRY_RUN" = true ] || bl393_before="$(_bl393_scripts_not_current)"   # BL-393-SYNC-LEDGER-BEFORE
+  _bl395_repair_stale_rows   # BL-395-REPAIR-BEFORE-WRITES
 
   # (d) shared idempotent backfill (post-guard). Dry-run suppresses all writes.
   if [ "$DRY_RUN" = true ]; then
@@ -2181,7 +2246,10 @@ _run_sync_framework() {
   if [ "$CURRENCY_RECORD_FAILED" = true ]; then
     print_fail "Framework sync finished, but the files it wrote are NOT recorded in .claude/manifest.json's currency.files{} (see the FAILED line above)."
   fi
-  if [ "$DOC_APPLY_FAILED" = true ] || [ "$CURRENCY_RECORD_FAILED" = true ]; then   # BL-393-SYNC-RECORD-EXIT
+  if [ "$CURRENCY_REPAIR_FAILED" = true ]; then
+    print_fail "Framework sync finished, but the stale currency.files{} rows it found could NOT be repaired in .claude/manifest.json (see the FAILED line above); re-run --sync-framework once the cause it names is fixed."
+  fi
+  if [ "$DOC_APPLY_FAILED" = true ] || [ "$CURRENCY_RECORD_FAILED" = true ] || [ "$CURRENCY_REPAIR_FAILED" = true ]; then   # BL-393-SYNC-RECORD-EXIT
     exit 1
   fi
   if [ "$DRY_RUN" = true ]; then

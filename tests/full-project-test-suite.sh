@@ -1064,6 +1064,12 @@ run_child_suite "tests/test-bl377-rebaseline-note.sh" \
 run_child_suite "tests/test-bl398-backup-other-writers.sh" \
   "BL-398: --backfill-only and a tier change back up an edited source-closure script or helper before replacing it, refuse loudly and re-runnably when the backup cannot be written, and the doc overwrite and tool-matrix update keep an earlier same-day backup" \
   "BL-398 backup-other-writers tests FAILED (run tests/test-bl398-backup-other-writers.sh for details)"
+# BL-395: --sync-framework repairs a currency.files{} row an earlier sync left
+# stale when the disk already holds the framework's copy, so --plan stops
+# aborting on it; a real local edit, a file with no row and a dry run are left alone.
+run_child_suite "tests/test-bl395-stale-row-repair.sh" \
+  "BL-395: --sync-framework rewrites a stale currency.files{} row whose file already holds the framework's copy, through the record writer, and leaves real local edits, unrecorded files, dry runs and block-less projects alone" \
+  "BL-395 stale-row-repair tests FAILED (run tests/test-bl395-stale-row-repair.sh for details)"
 # BL-284: two verify-install.sh auto-fixers that could never run — has_context()
 # was unsatisfiable on an adopted project, and fix_superpowers ran a CLI verb
 # that does not exist.
