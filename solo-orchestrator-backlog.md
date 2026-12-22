@@ -2201,8 +2201,19 @@ Sibling of [[bl070-phase-3-validation-scans]] (PR #145). The BL-070 skeleton's P
 
 **Logged:** 2026-07-08 (BL-077 full-lane follow-up)
 **Category:** Debt / CI performance
-**Severity:** Low
-**Status:** Open — DEFERRED (manual dispatch works today; optimize only if a scheduled comprehensive CI run is actually wanted)
+**Severity:** High — re-rated 2026-12-22 from Low (assessment of 2026-12-14, S2): every suite that runs `init.sh` is
+full-lane only, and the full lane has never passed
+**Status:** Open — undeferred by Karl's Decision J1 (2026-12-15): split the full lane so each leg fits its cap, then
+run it weekly. Previously "Open — DEFERRED (manual dispatch works today; optimize only if a scheduled comprehensive CI
+run is actually wanted)".
+
+**Assessment 2026-12-14 (re-rated 2026-12-22).** The deferral's premise, "manual dispatch works today", is false.
+`gh run list --workflow tests.yml --event workflow_dispatch` on 2026-12-22 lists two runs ever, both `failure`
+(29649055577, 2026-07-18; 30204845017, 2026-07-26); the assessment measured `core` at 176m46s and 179m54s of its
+180-minute cap. `bash scripts/lint-tests-registered.sh --list` on `c48b0caf` shows 34 `unit-lane-exempt:init-sh-invoker`
+rows, and the three `tests/host-drivers/e2e-init*` suites also run `init.sh`, so 37 suites that execute it run only in
+that lane. `## BL-402:` records the coverage gap and the PR-lane init smoke job; this entry is the full-lane split and
+the weekly schedule (WP2).
 
 BL-077 (PR #156) shipped the fast lane (per-push) but the full suite runs manual-only because it is a ~3-hour serial monolith: ~200 sequential `init.sh` project scaffolds (~15s each), concentrated in a few heavy aggregators (edge-cases-pre-init 68, edge-cases-scripts 41) + TEST 4 combos + inline cohort init tests. Sharding into 4 (PR #156) isolates failures but leaves `core` as a ~3h long pole (it holds ~75% of the work — at the 2h mark it had only reached TEST 1).
 
@@ -2390,8 +2401,22 @@ Add a documentation-rules section to `docs/builders-guide.md` (and generate the 
 
 **Logged:** 2026-07-11 (agent token survey)
 **Category:** Debt / agent token efficiency (mothership)
-**Severity:** Low
+**Severity:** Medium — re-rated 2026-12-22 from Low (assessment of 2026-12-14, S15/S16): the file is 30,245 lines on
+`c48b0caf`, and every reader pays for its closed history
 **Status:** Open
+
+**Assessment 2026-12-14 (re-rated 2026-12-22).** `wc -l solo-orchestrator-backlog.md` → 30245 on `c48b0caf`, against
+2,278 when this entry was measured. The assessment counted 142 entries logged and 67 closed since 2026-09-01, and 96
+of 133 open-family entries untouched for 60 days or more. It pairs the archive split with an entry-size cap (WP12).
+When the split lands, `# BL-207-HEADER-UNIQUENESS` and the Open-entry field arm (`# BL-093-OPEN-FIELDS`) in
+`scripts/lint-backlog-references.sh` must read both files.
+
+**The Open-entry field arm (WP0, 2026-12-22).** Every Open-family entry must carry a non-empty `**Logged:**` and
+`**Severity:**` at the start of a line (`# BL-093-OPEN-FIELDS`, tests T26–T39). A scan that did not run is a
+violation, not a pass (`# BL-093-OPEN-SCAN-RAN`, T39). Residuals, none present today: a status spelled other than
+`**Status:** Open…` — lower-case `open`, `**Open**`, or a status on the line after its label — is not read as Open, so
+such an entry escapes the arm; an entry header with a space before its colon (`## BL-001 :`) is not an entry; a
+backlog with no Open entries passes.
 
 **Measured (2026-07-11):** `solo-orchestrator-backlog.md` is 2,278 lines / 244KB; 81 of 88 entries are Closed/Resolved/Won't-Fix audit trail, 7 are open-ish. Every agent that opens the file for orientation pays ~60k tokens for ~8% signal.
 
@@ -2804,6 +2829,16 @@ For Rust the skip is *deliberate* (inline `#[cfg(test)]` tests cannot be detecte
 **Category:** Feature / update pipeline (absorbs BL-099 SLICE-B and BL-101 when their layers land)
 **Severity:** High (operator-directed; the framework's answer to "how do generated projects stay current")
 **Status:** Open
+
+**Assessment 2026-12-14 (added 2026-12-22; S3, WP4d).** S4, the consented apply of staged doc candidates with archive
+and rollback, is now the only route by which a fix to the generated `CLAUDE.md` text reaches a project that already
+exists. Rendered docs are notice-only (`# BL-099-DOC-GUARD`) and `--plan` has no apply step, so the four template fixes
+already on `main` (prompt-audit H3 `3d5fe932`, H4 `77c65171`, H13 `2c58721b`, M9 `e2d38397`) and the ones `## BL-405:`
+will make reach no existing project. Any interim fix must go through the same consent model — show the diff, ask,
+archive, record in `currency.files{}` — because that model is why `# BL-099-DOC-GUARD` is notice-only; a shortcut
+outside it needs its own ruling. `## BL-395:` came first, because `--plan` refused in affected projects (now closed —
+see that entry). After S4 merges, each generated project's own session runs the repair, one project at a time,
+`--dry-run` first (Karl's Decision G1, 2026-12-15).
 
 **Decision 2026-07-20 (Karl):** the offer-and-apply escalation (proposing `--sync-framework` from the SessionStart surface on detection) is APPROVED — the option to update must exist — and is deliberately sequenced LAST in the current work queue (after the quick decided items, the Dogfood-4 milestone, and the design-first items). BL-099 and BL-101 are Closed into this ladder as of today; the BL-101 conflict-UX decision (`.rej`-style droppings + a LARGE unmissable warning on every conflict) is a recorded requirement on S4/apply.
 
@@ -4889,6 +4924,15 @@ rather than being tacked onto this diff.
 **Category:** Lint precision / silent-success defect class (test-registration invariant)
 **Severity:** MEDIUM — the guard against orphaned fast tests is bypassable by an incidental comment, silently; CLAUDE.md documented a stronger guarantee than the lint provides.
 **Status:** Open
+
+**Assessment 2026-12-14 (added 2026-12-22; S2, WP2).** A third blind spot, wider than the two below: the unit-lane
+arm cannot see `tests/host-drivers/` at all. `_check_unit_lane` returns early unless the basename matches `test-*.sh`
+(`case "$base" in test-*.sh) ;; *) return 0 ;; esac`), and every host-driver suite is named `*.test.sh` or
+`*.selftest.sh`. On `c48b0caf`, `ls tests/host-drivers/*.sh | wc -l` → 13 and `command grep -c 'tests/host-drivers/'
+.github/workflows/tests.yml` → 1 (`error-translate.test.sh`). Of the 13, `mock-cli.sh` is a helper, `run-all.sh` the
+aggregator and the three `e2e-init*` suites run `init.sh`; the other seven never touch `init.sh` and run in no PR lane
+(the assessment measured 7 s for all seven). WP2 adds them to the `tests=(` array and extends the arm to
+`tests/host-drivers/`. `## BL-245:` (the comment-scoping half of the same arm) carries a pointer here.
 
 `_check_unit_lane` decides "does this test invoke init.sh?" with `grep -q 'init\.sh' "$file"` over the
 ENTIRE file including comments. Any test that merely MENTIONS init.sh — including a comment saying it
@@ -7030,7 +7074,13 @@ recorded on the PR).
 **Category:** Product defect / docs-vs-code contradiction / coverage hole
 **Severity:** High — this is the FIRST command a new user runs. The documented onboarding path
 exited 1 before any prompt.
-**Status:** Open — DEFERRED. **Delivered by PR #284** (`fix/bl199-quickstart-from-clone`) — the
+**Status:** Closed — shipped 2026-07-30 in PR #284 (merge `3a196eef`); reconciled 2026-12-22 from the assessment of
+2026-12-14 (S15). Evidence: `gh pr view 284` → MERGED 2026-07-30. Its one named residual — `--dry-run` does not
+refuse a target it will refuse for real — is still true on `c48b0caf` by reading: `init.sh`'s early target guard sits
+inside `if [ "$DRY_RUN" != true ]`, and `dry_run_summary` calls no guard. It now lives in `## BL-415:`, so the
+reasoning below for keeping this entry open no longer applies; it is kept as the audit trail. The status this replaces
+follows.
+**Original status (kept for audit trail):** Open — DEFERRED. **Delivered by PR #284** (`fix/bl199-quickstart-from-clone`) — the
 quick-start contract, the target-based guard, the sibling resolver, the README, the audit-record and
 user-guide corrections, and the 19-case suite with seven mutation proofs all shipped there.
 
@@ -12589,6 +12639,8 @@ project — `git ls-files` matches it, and it is absent from `.gitignore` while
 its three siblings ARE ignored there)
 **Category:** Operational state tracked as project content — the `## BL-174:`
 family, with a security-adjacent twist the sidecars did not have
+**Severity:** Low — added 2026-12-22 from the entry's own text: the framework half shipped (PR #351); what is left is
+a one-time untrack step in projects scaffolded before it, which the entry says the framework must not take for them
 **Status:** Open — **the framework half shipped** in **PR #351** (`a49ceaf`):
 `# BL-236-LEDGER-IGNORE` in `templates/generated/gitignore-base.tmpl`,
 backfilled by `scripts/upgrade-project.sh`, and the framework repo's own copy
@@ -12750,6 +12802,8 @@ found it).
 auditing for it)
 **Category:** Silent-success — a capability lost to a file mode, reported as a
 recoverable warning
+**Severity:** Medium — added 2026-12-22 from the entry's own table: a lost execute bit on `scripts/resolve-tools.sh`
+is a warning while `init.sh` exits 0, and three of its four callers skip the resolver silently
 **Status:** Open
 
 ### What happened, measured
@@ -12829,6 +12883,8 @@ the `rest` shard on PR #357, a DOCS-ONLY change — which is what made it
 obviously not the change under test)
 **Category:** Silent-success — a passing predicate reported as a failure by the
 death of its own writer
+**Severity:** Low — added 2026-12-22 from the entry's own text: the one failing site is fixed
+(`# BL-238-NO-SIGPIPE-RACE`); the rest is a latent flake class it measures as mostly harmless
 **Status:** Open — the one site that was actually failing is fixed
 (`# BL-238-NO-SIGPIPE-RACE`); the repo-wide sweep is not done.
 
@@ -13048,9 +13104,14 @@ timestamp instead of reading the one the fixture persisted
 **Severity:** Medium. Nothing is wrong with the product. It fails a REQUIRED
 check (`unit`) at random, so it blocks unrelated PRs and trains people to
 re-run CI rather than read it — which is how a real failure gets waved through.
-**Status:** Open — fix shipped on `fix/bl241-wp7-r2-timestamp-race`; status
-stays Open until merge, when the Closed flip cites PR# + SHA (the convention
-the sibling entries follow).
+**Status:** Closed — shipped 2026-08-19 in PR #361 (fix `4ac2fe2f`, merge `2344b13e`); reconciled 2026-12-22
+from the assessment of 2026-12-14 (S15). Evidence: `gh pr view 361` → MERGED 2026-08-19; on `c48b0caf`
+`tests/test-delta-wp7-cut-release.sh` reads R2's `due_by` back out of `.claude/delta-state.json` (`r2_due=$(jq -r
+'.hotfix_retros[0].due_by …')`) instead of re-deriving it. Accepted residual, kept in this entry: the two
+day-resolution siblings described below (`today_utc` in the wp7 suite, `TODAY=$(date …)` in the date-writeback suite)
+are still on `c48b0caf`, unfixed. The status this replaces read "Open — fix
+shipped on `fix/bl241-wp7-r2-timestamp-race`; status stays Open until merge, when the Closed flip cites PR# + SHA
+(the convention the sibling entries follow)."
 
 ### The mechanism
 
@@ -13150,9 +13211,12 @@ work whose PR this was blocking).
 ## BL-245: the unit-lane membership lint scopes from a COMMENT, because the array-opening token appears above the array
 
  **Status:** Open
- **Filed:** 2026-08-26
+ **Logged:** 2026-08-26 (spelled **Filed:** until 2026-12-22; see `# BL-093-OPEN-FIELDS`)
  **Owner:** unassigned
  **Severity:** Low (latent — harmless today by coincidence, not by design)
+
+**Assessment 2026-12-14 (added 2026-12-22).** The same arm also cannot see `tests/host-drivers/`; see the first
+paragraph of `## BL-181:`.
 
 `CLAUDE.md` spells this trap out character-by-character and bans the literal
 array-opening token *below* the array. It appears **above** it, which the rule
@@ -13198,7 +13262,7 @@ the array AND would be exemption-masked if it were not.
 ## BL-246: the CI gitleaks download retries on failures that do not happen and not on the one that does
 
  **Status:** Open
- **Filed:** 2026-08-26
+ **Logged:** 2026-08-26 (spelled **Filed:** until 2026-12-22; see `# BL-093-OPEN-FIELDS`)
  **Owner:** unassigned
  **Severity:** Low (costs reruns; no correctness impact)
 
@@ -13246,7 +13310,7 @@ never gates a PR. The rerun cost is real only at the first.
 ## BL-247: "no source files staged" is printed for commits that stage source — `.sh` is not in the classifier
 
  **Status:** Open
- **Filed:** 2026-08-26
+ **Logged:** 2026-08-26 (spelled **Filed:** until 2026-12-22; see `# BL-093-OPEN-FIELDS`)
  **Owner:** unassigned
  **Severity:** Low (a misleading receipt, not a missing gate)
 
@@ -13293,8 +13357,10 @@ that fired, not the words it printed.
 ## BL-244: almost every test suite can run its fixtures in the LAUNCH DIRECTORY when mktemp fails — and one of them did
 
  **Status:** Open
- **Filed:** 2026-08-26
+ **Logged:** 2026-08-26 (spelled **Filed:** until 2026-12-22; see `# BL-093-OPEN-FIELDS`)
  **Owner:** unassigned
+ **Severity:** Medium — when `mktemp -d` fails, a suite runs its fixture git commands in the directory it was launched
+ from; it fired once (2026-08-26) and overwrote the operator's git identity
 
 **This is not hypothetical. It fired on 2026-08-26**, during the round-four
 adversarial review of `## BL-243:`. `mktemp -d` was denied under the reviewer's
@@ -13367,8 +13433,10 @@ scope above is the exposure, not an incident count.
 ## BL-243: The push-time adversarial review gate — mandatory before push, and three rounds of it being switched off
 
  **Status:** Open
- **Filed:** 2026-08-25
+ **Logged:** 2026-08-25 (spelled **Filed:** until 2026-12-22; see `# BL-093-OPEN-FIELDS`)
  **Owner:** unassigned
+ **Severity:** Medium — what stays open is its residuals: the review record is forgeable by whoever can write the
+ state file, and `core.hooksPath` or a replaced hook pass silently at push time (`git push --no-verify` is `## BL-399:`)
 
 **Karl's decision, 2026-08-23:** the adversarial PR review is **mandatory before
 a push**, dispatched as a subagent on the most capable model at maximum effort,
@@ -15516,6 +15584,9 @@ line and `--re-add` puts it back; nothing further is owed. Do not re-raise it as
 **Logged:** 2026-09-01, by round-4 adversarial review of the BL-242 WP9a branch.
 **Category:** Reads a field that means something else — Scout emits an
 `evidence` string for UNSATISFIED rungs too
+**Severity:** Low — added 2026-12-22 from the entry's own text: one line of adoption's Act 2 survey tells a project
+with no deploy lane "Points to: built out"; the entry rates it above cosmetic because it is the one place the survey's
+conclusion is shown
 **Status:** Open
 **Owner:** unassigned
 
@@ -15567,6 +15638,8 @@ carried defect.
 
 **Logged:** 2026-09-01, by round-7 adversarial review of the BL-242 WP9a branch.
 **Category:** A stated invariant with no check behind it
+**Severity:** Low — added 2026-12-22 from the entry's own words: "NOT A DEFECT IN SHIPPED CODE"; five stated
+invariants have no test
 **Status:** Open
 **Owner:** unassigned
 
@@ -15686,6 +15759,8 @@ nothing to say, and never a round you have described as clean without checking
 what it said.**
 **Category:** True statements in the wrong place — the disclosures are accurate,
 complete and correctly reasoned, and they scroll past
+**Severity:** Low — added 2026-12-22 from the entry's Category: the disclosures are true and the archived copies are
+restorable; what fails is where the operator is told that a copy exists on this machine only
 **Status:** Open
 **Owner:** unassigned
 
@@ -16058,6 +16133,8 @@ after this print), `## BL-226:` (the sibling disclosure-wording entry), and
 direction, rather than built into the lint that entry produced)
 **Category:** Unguarded surface — but the guard has a cost the sibling arms do
 not, and that is the whole question
+**Severity:** unrated — added 2026-12-22: the entry is a design decision first, not a build task (its Status), and it
+weighs a stale page stamp against a lint that can red without a defect; it gives no basis for a rating
 **Status:** Open — **design decision first, not a build task**
 
 ### What the marker and link arms structurally cannot catch
@@ -16272,6 +16349,8 @@ doctrine the re-scan arm implements).
 ## BL-252: BL-125's commit-time test arm filters on a source-extension list with no shell extensions, so it is structurally inert for every product commit in THIS repository
 
 **Status:** Open
+**Severity:** Medium — added 2026-12-22 from the entry's own text: the commit-time test arm is inert for every product
+commit in this repository, whose product code is all `.sh`, and for any generated project whose source is shell
 
 **Logged:** 2026-09-06, out of the adversarial review of `fix/bl251-resolver-fast-path`. Noticed
 because a commit that staged `scripts/lib/adopt/adopt-tools.sh` printed
@@ -16864,6 +16943,8 @@ already does for Phase-3 attestations — the shape (b) now follows), `## BL-257
 ## BL-257: `process-checklist.sh` — 23 state writes announce success without checking that the write landed
 
 **Status:** Open
+**Severity:** Low — added 2026-12-22 from the entry's Exposure paragraph: a write fails only on a read-only
+`.claude/`, a full disk or a corrupt state file, but a lost last step is then a false receipt nothing corrects
 
 **Logged:** 2026-09-09, out of the BL-256 pre-PR review (round 2, R2-3). Every state mutation in
 `scripts/process-checklist.sh` is a one-line `jq … "$PROCESS_STATE" > "$PROCESS_STATE.tmp" && mv
@@ -16895,6 +16976,14 @@ what the 23 sites already ignored.
 ## BL-258: the adversarial codebase review's ranked findings #5-#10 were never filed — six leads recorded here before they are lost
 
 **Status:** Open
+**Severity:** unrated — a holding entry for six unreproduced leads; each lead is rated when it becomes its own entry
+
+**Filed out of this entry, 2026-12-22 (assessment of 2026-12-14, S23 and S10).** Lead #6 is now `## BL-401:`,
+reproduced on `c48b0caf` and widened to the assessment's finding: `_bl072_tier_bypassable` returns "bypassable" for a
+state file that is absent, unreadable, or present without a `deployment` key. Lead #8's generated-project half — the
+permission block this entry recorded as an observation for Karl and deliberately did not file — is now `## BL-414:`,
+filed because Karl ruled on it (Decision E1, 2026-12-15). Lead #8's own subject, this checkout's
+`.claude/settings.local.json`, stays decided as below. Lead #10's macOS half is folded into `## BL-410:` (S13).
 
 **Logged:** 2026-09-09. The 2026-09-08 adversarial codebase review (one agent, second pass also one
 agent) produced a ranked top ten. **The second pass adjudicated #1-#4 — that is what "the verified
@@ -17056,6 +17145,8 @@ caught by review, not by the lint.
 
 ## BL-285: every CI template hardcodes `npm`, so each pnpm and yarn project is scaffolded with a pipeline that cannot run
 
+**Severity:** Medium — added 2026-12-22 from the entry's title: every pnpm or yarn project is scaffolded with a CI
+pipeline that cannot run
 **Status:** Open — **ENTRY ONLY. No fix is proposed and none is built.** A fix WAS built on branch
 `fix/ci-template-package-manager` and is **withdrawn**; the reasoning that withdrew it is the substance
 of this entry and is recorded below. The branch now carries this entry and nothing else.
@@ -17384,8 +17475,10 @@ absent-vs-unreadable family).
 ## BL-260: `tests/test-specs-plans-host-aware-quartet.sh` returns different answers run-to-run in an ARM64 Linux container over byte-identical input — the arm64 execution layer is the suspect, cause UNISOLATED
 
 **Status:** Open
+**Severity:** Low — added 2026-12-22 from the entry's own measurement: the spread is on `linux/arm64` only, which is
+not the lane's architecture; on `linux/amd64` and on this Mac the suite is clean
 
-**Found:** 2026-09-14, by the seventh and eighth adversarial reviews of `## BL-225:`'s
+**Logged:** 2026-09-14 (spelled **Found:** until 2026-12-22; see `# BL-093-OPEN-FIELDS`), by the seventh and eighth adversarial reviews of `## BL-225:`'s
 branch, while checking a `CLAUDE.md` claim about container flakiness. Not caused by that
 branch — the suite is byte-identical on `main`, and it reads `check-gate.sh`,
 `phase2-state.sh` and `host.sh`, none of which the branch touched.
@@ -17596,7 +17689,12 @@ gap in the same ruleset, found while measuring this one).
 
 ## BL-262: the shipped DOM-sink markup rule misses COMPOUND ASSIGNMENT (`innerHTML +=`), and there is a live instance in a shipped template
 
-**Status:** Open
+**Status:** Closed — shipped 2026-09-15 in PR #411 (fix `fffd9ced`, merge `3965f247`, the PR titled
+"fix(bl-262,bl-263,bl-264)"); reconciled 2026-12-22. Not in the assessment's list of six stale Open entries (S15);
+found while measuring that list, because it shipped in the same PR as `## BL-263:` and `## BL-264:`. Evidence: `gh pr
+view 411` → MERGED 2026-09-15; `templates/semgrep/soif-dom-sinks.yml` on `c48b0caf` carries the widened arm
+`\.(inner|outer)HTML\s*\+?=\s*[^"''\s]`, and `tests/test-bl131-domsink-rules.sh` has the `T-rule-compound-assign`
+case. No residual. The status this replaces read "Open".
 
 **Found:** 2026-09-14, while measuring `## BL-261:` — specifically while disproving the
 claim that the framework repo has nothing for the ruleset to scan.
@@ -17725,9 +17823,14 @@ scaffold-closure tracking), `## BL-261:` (found under it).
 
 ## BL-263: the UAT template's trust assumption — "scenario text is HTML-safe" — is load-bearing, unwritten and unenforced
 
-**Status:** Open — fix built 2026-09-14 (`# BL-263-ESCAPE-SCENARIO-TEXT`), stays Open
-pending PR + merge. `lint-backlog-references.sh` requires a PR # or SHA on a Closed entry
-and is right to; close this in the ledger once the PR number exists.
+**Status:** Closed — shipped 2026-09-15 in PR #411 (`3a3110e7`, review rounds `2205bf5c`, `38ab7cbb`, `ba3c1508`,
+`9134f26e`; merge `3965f247`); reconciled 2026-12-22 from the assessment of 2026-12-14 (S15). Evidence: `gh pr view
+411` → MERGED 2026-09-15; `git grep -c 'BL-263-ESCAPE-SCENARIO-TEXT' -- templates tests` → present in
+`templates/uat/test-session-template.html` and `tests/test-bl263-bl264-uat-template-dom.sh` on `c48b0caf`.
+Residual (c) below is still true on `c48b0caf` (the suite names `exportResults` only in a scoping comment) and now
+lives in `## BL-416:`. The status this replaces read "Open — fix built 2026-09-14 (`# BL-263-ESCAPE-SCENARIO-TEXT`),
+stays Open pending PR + merge. `lint-backlog-references.sh` requires a PR # or SHA on a Closed entry and is right to;
+close this in the ledger once the PR number exists."
 
 **BUILD NOTE (2026-09-14).** Karl chose option 1. `escapeHtml()` now wraps `s.title`, `s.steps` and
 `s.expected` in `renderScenarios`; `steps` keeps its `<br>` substitution, applied AFTER
@@ -17881,8 +17984,11 @@ widened rule would flag the same pattern in a GENERATED project's code),
 
 ## BL-264: `addBug()` in the shipped UAT template WIPES every field the tester has already filled in — `innerHTML +=` re-serializes the container
 
-**Status:** Open — fix built 2026-09-14 (`# BL-264-APPEND-NOT-RESERIALIZE`), stays Open
-pending PR + merge.
+**Status:** Closed — shipped 2026-09-15 in PR #411 (`da695656`, `3a56fe05`; merge `3965f247`); reconciled
+2026-12-22 from the assessment of 2026-12-14 (S15). Evidence: `gh pr view 411` → MERGED 2026-09-15;
+`# BL-264-APPEND-NOT-RESERIALIZE` is in `templates/uat/test-session-template.html` on `c48b0caf`. No residual. The
+status this replaces read "Open — fix built 2026-09-14 (`# BL-264-APPEND-NOT-RESERIALIZE`), stays Open pending PR +
+merge."
 
 **BUILD NOTE (2026-09-14).** `innerHTML +=` replaced with
 `insertAdjacentHTML('beforeend', …)`, which appends without touching the existing nodes.
@@ -17954,6 +18060,8 @@ decision on the sibling site), `## BL-009:` (UAT-template guardrails).
 
 ## BL-271: `upgrade-project.sh --deployment organizational` never writes `.mode`, so a SCAFFOLDED project upgraded to organizational is verified against the personal branch-protection bar for ever
 
+**Severity:** Medium — added 2026-12-22 from the entry's title: a scaffolded project upgraded to organizational is
+verified against the personal branch-protection bar for good
 **Status:** Open — **ENTRY ONLY. No fix is proposed and none is built.** Filed for the maintainer to
 decide, because the write site is not one this batch touches and bundling it into a neighbouring fix
 would be the wrong shape.
@@ -18007,6 +18115,8 @@ this), `## BL-270:` (the repair whose leave-alone arm this slips through), `## B
 
 ## BL-273: `scripts/lib/host.sh` is the shared host library and carries no host inference, while four shipped scripts each carry their own copy of the same four-arm case
 
+**Severity:** Low — added 2026-12-22 from the entry's own framing: a maintenance hazard (four copies of one mapping,
+two of them inline fallbacks that yield `other`), reported with no fix proposed
 **Status:** Open — **ENTRY ONLY. No fix is proposed and none is built.** The repair is a hoist, which
 is a refactor; this entry reports the hazard and its evidence and stops there.
 
@@ -18682,6 +18792,8 @@ operator reads it).
 
 ## BL-279: 34 of 71 `[WARN]` lines in `check-phase-gate.sh` block the gate and 37 do not, and the output gives the operator no way to tell which is which
 
+**Severity:** Low — added 2026-12-22 from the entry's own text: the gate's outcome is right; its output gives the
+operator no way to tell a blocking `[WARN]` from an advisory one
 **Status:** Open — **ENTRY ONLY. No fix is proposed and none is built.** The convention this drifts from
 is already the repo's own, documented by `## BL-104:`; what is missing is any way for a reader of the
 gate's output to apply it.
@@ -18761,6 +18873,8 @@ this), `## BL-149:` (a gate people cannot reason about is a gate they learn to i
 
 ## BL-272: a plain `--single-branch` clone is not shallow, so Scout's shallow detection never fires — and the blind spot is identical
 
+**Severity:** Medium — added 2026-12-22 from the entry's own text: a `--single-branch` clone gets `scope:
+full-history`, `status: scanned`, and a credential committed on any other branch is not scanned
 **Status:** Open — **ENTRY ONLY. No fix is proposed and none is built.** Filed separately at both
 reviewers' recommendation rather than bundled into `## BL-288:`.
 
@@ -19112,6 +19226,8 @@ usefully on the day its key map lands).
 
 ## BL-283: `prompt_yes_no` answers itself "N" under `SOIF_NONINTERACTIVE` / `CI` / a non-TTY without reading stdin, so a harness-driven intake records "ZDR not attested" whatever the canned input says — and the next canned line lands on the exception-reason prompt
 
+**Severity:** unrated — added 2026-12-22: the entry leaves open whether this is a defect or a policy ("May be by
+design"), so its weight depends on the maintainer's call
 **Status:** Open — **ENTRY ONLY. May be by design.** Two readings are set out below; this entry
 recommends consistency and leaves the call to the maintainer, because the behaviour is in a shared
 helper (`prompt_yes_no` in `scripts/lib/helpers-core.sh`) with callers in ten other scripts, and
@@ -19232,8 +19348,14 @@ filed in this batch, are named without `## …:` citations because each lands on
 ## BL-276: four test suites ran in ~1 second against `/dev/null` and blocked FOREVER when the caller left stdin open — `full-project-test-suite.sh` is what CONTRIBUTING.md tells every contributor to run
 
 **Logged:** 2026-09-13, found by running `tests/test-intake-wizard-fixes.sh` from a harness that leaves
-stdin connected rather than closed. **Status:** Open — fix built on `fix/bl276`; see the Fix section
-and the three residuals.
+stdin connected rather than closed.
+**Status:** Closed — shipped 2026-09-15 in PR #412 (suite `d9ff18e3`, fix `13296a54`, merge `c7071b2a`); reconciled
+2026-12-22 from the assessment of 2026-12-14 (S15). Until then the status sat mid-line at the end of the Logged
+field above and read "Open — fix built on `fix/bl276`; see the Fix section and the three residuals." Evidence:
+`gh pr view 412` → MERGED 2026-09-15 (`fix/bl276`'s own PR #386 was closed unmerged; the commits landed through
+#412); `git grep -h 'BL-276-STDIN-REDIRECT' -- tests ':!tests/test-bl276-stdin-hang.sh' | wc -l` → 12 on
+`c48b0caf`, the twelve sites the fix names. Residuals 1 and 2 below are open and now live in `## BL-417:`; residual 3
+is `## BL-181:`'s comment-scoping residual and stays there; the suite's own cleanup defect is `## BL-392:`.
 **Category:** Environment-dependent hang — a check that cannot report, and reports nothing about why.
 **Severity:** **Real.** The failure mode is an unbounded stall with no diagnostic, no timeout and no
 partial verdict, landing on the one command `CONTRIBUTING.md` § "Local development setup" names as the
@@ -19416,7 +19538,15 @@ class: an instrument that yields no evidence about the failure it is reporting).
 ## BL-284: two `verify-install.sh` auto-fixers that could never run — `has_context()` is unsatisfiable on an adopted project, and `fix_superpowers` calls a CLI verb that does not exist
 
 **Renumbered BL-260 → BL-284 on merge (2026-09-15):** BL-260 was taken on `main` before this landed;
-the markers, the test file and both registrations were renamed to match. The contributor's prose is unchanged.\n\n**Status:** Open
+the markers, the test file and both registrations were renamed to match. The contributor's prose is unchanged.
+
+**Status:** Closed — shipped 2026-09-15 in PR #412 (fixes `876f6264` and `210e668a`, renumbering `67650d38`, merge
+`c7071b2a`); reconciled 2026-12-22 from the assessment of 2026-12-14 (S15). Until then the line above ended
+`…unchanged.\n\n` followed by the status field reading "Open", with a literal `\n\n` left by the renumbering edit, so
+the entry's status was mid-line and the line-start readers did not see it. Evidence: `gh pr view 412` → MERGED
+2026-09-15; `git grep -n 'BL-284-CONTEXT-STATE\|BL-284-PLUGIN-VERB' -- scripts/verify-install.sh` → both markers on
+`main` at `c48b0caf`. The PLATFORM lead in "Residual" below is not fixed (`_soif_plan_recover_and_render` in
+`scripts/lib/plan-staging.sh` still has no `intake-progress.platform` rung) and now lives in `## BL-418:`.
 
 **Logged:** 2026-09-13, out of a brownfield adoption. Both arms were found and fixed in the ADOPTED
 project's installed copy of `scripts/verify-install.sh` before either was submitted here, so until this
@@ -20637,6 +20767,8 @@ each lands on its own branch.
 **Renumbered BL-261 → BL-286 on merge (2026-09-15):** BL-261 was taken on `main` before this landed;
 the marker, the test file and both registrations were renamed to match.
 
+**Severity:** Medium — added 2026-12-22 from the entry's Status: in the keyless case still open, a project whose trunk
+is not `main` and has no `integration_branch` key has every commit exempted on the TDD gate's branch axis
 **Status:** Open — 2026-09-26 reconciliation: **the reader half landed on `main` via PR #412** (`e6be06e`, suite `f6c240d`, review hardening `f6ebc86`); `tests/test-bl286-integration-branch.sh` 17 passed / 0 failed, rc 0, on `c3f3d9e`. **Still open: the keyless case** ("What this does NOT fix" below) — on `main` nothing writes `integration_branch` (`scripts/pre-commit-gate.sh` is the only file under `init.sh`, `scripts/` and `templates/` that names it), so a wrong-trunk project with no key is still exempted.
 
 **Original status (pre-2026-09-26 reconciliation, kept for audit trail):** Open — reproduction + fix BUILT on branch `fix/bl286`, NOT yet submitted.
@@ -20784,6 +20916,8 @@ resolves to a DEFAULT and that is deliberate, not the family's defect).
 
 ## BL-275: the self-approval check enforces the INVERSE of the invariant it cites, and its remedy line advises the failing action and offers a flag that was never built
 
+**Severity:** Medium — added 2026-12-22 from the entry's own text: the self-approval check still enforces the inverse
+of the invariant it cites; half two needs a governance ruling
 **Status:** Open — **HALF ONE SHIPPED, HALF TWO STILL THE MAINTAINER'S.** `# BL-275-REMEDY`: the two
 false statements are gone from the refusal and replaced with text that asserts neither rule. Suite
 `tests/test-bl275-selfapproval-remedy.sh` **8 / 0** on bash 3.2.57 (macOS) and 5.2.21 in `ubuntu:24.04`
@@ -20939,6 +21073,8 @@ script's documented CLI surface and its implemented CLI surface disagreed).
 **Renumbered BL-262 → BL-287 on merge (2026-09-15):** BL-262 was taken on `main` before this landed;
 the markers, the test file and both registrations were renamed to match.
 
+**Severity:** Low — added 2026-12-22 from the entry's Status: the CI half shipped; left are the release arm's
+host-less template path and an undecided refuse-vs-infer question
 **Status:** Open — 2026-09-26 reconciliation: **the CI half landed on `main` via PR #412** (`37fa9e7`, renumbered by `15caa8a`); `tests/test-bl287-reconfigure-ci-host.sh` 14 passed / 0 failed, rc 0, on `c3f3d9e`. **Still open: the release-arm residual below** — both `release_src` sites in `scripts/reconfigure-project.sh` on `main` still build `templates/pipelines/release/<platform>.yml` with no host segment; and the refuse-vs-infer question for an absent host is still undecided.
 
 **Original status (pre-2026-09-26 reconciliation, kept for audit trail):** Open — reproduction + fix BUILT on branch `fix/reconfigure-ci-host`, NOT yet submitted.
@@ -21212,6 +21348,8 @@ this file), `## BL-084:` (`# BL-084-TIER-KEY`, the sync-sibling trap this avoids
 **Renumbered BL-264 → BL-288 on merge (2026-09-15):** BL-264 was taken on `main` before this landed;
 the markers, the test file and both registrations were renamed to match.
 
+**Severity:** Medium — added 2026-12-22 from the entry's Status: what stays open is the `--single-branch` residual
+(`## BL-272:`) and the unbuilt tier outcome for `scanned-partial` — a secrets scan reported over history it never had
 **Status:** Open — fix landed on `main` via PR #412 (`2a8fafb`, `35a222a`, `22b034d`, 2026-09-15); the `--single-branch` residual below stays open, and the tier outcome of `scanned-partial` is now RULED (below) and unbuilt. This line said *"not yet raised as a PR"* until 2026-09-16. Suite
 `tests/test-bl288-scout-shallow-history-claim.sh` **15 / 0** on this tree (darwin, 2026-09-16 — the
 S9/S10 extensions below added five cases); it was **10 / 0** when first measured, on bash 3.2.57
@@ -21477,6 +21615,9 @@ ruling above adds a row to).
 
 ## BL-278: the pending-approval sentinel is read from the SESSION's directory, so it gates every repository except the one it belongs to
 
+**Severity:** Medium — added 2026-12-22 from the entry's Status: the pending-approval hold still under-blocks when the
+target repository is named only in the command text (for example `git -C <dir> commit`), and the over-block half is
+undecided
 **Status:** Open — **the under-block half is FIXED on this branch for the bare-`git commit` shape; the over-block half is an OPEN QUESTION and is deliberately not answered; a second residual (the target named only in the command text) is OPEN.** See "Two halves" and "Open residual" below.
 
 **Logged:** 2026-09-13, out of the `## BL-277:` work: a commit in a contributor clone was refused
@@ -21678,6 +21819,8 @@ same file).
 
 ## BL-280: the Phase 2→3 bug gate treats an unmeasured GitHub as zero bugs — an absent SEV label, and a repo `gh` cannot even resolve, both read as "no bugs" and clear the gate
 
+**Severity:** Low — added 2026-12-22 from the entry's Status: both arms shipped; left are a `--limit 1000` undercount
+and two undecided maintainer judgements
 **Status:** Open — 2026-09-26 reconciliation: **both unmeasured-source arms landed on `main` via PR #412** (`b4c20a5`, suite `7dd6657`, review hardening `f6ebc86`); `tests/test-bl280-bug-gate-unmeasured-source.sh` 21 passed / 0 failed, rc 0, on `c3f3d9e`. **Stays Open for what is not filed anywhere else:** the `--limit 1000` cap still understates a larger open-issue count, and the two maintainer judgements under "What this entry does NOT decide" — block vs warn on an unmeasured source, and plumbing `bug_tracker` (written by init.sh and the wizard, read by nothing) — are undecided.
 
 **Original status (pre-2026-09-26 reconciliation, kept for audit trail):** Open — reproduction + fix BUILT on branch `fix/bl280`, NOT yet submitted.
@@ -22340,6 +22483,9 @@ does not hold for these two files.
 
 ## BL-293: on a case-insensitive filesystem a case-variant collision is reported under the framework's spelling — "yours, kept: scripts/validate.sh" for an index that holds `scripts/Validate.sh`
 
+**Logged:** 2026-09-17 (added 2026-12-22: the header was first committed in `a441c1ff` on that date)
+**Severity:** Low — added 2026-12-22 from the entry's own text: the colliding file is archived and replaced as
+designed; the archive row, notice and index name the framework's spelling, not the operator's
 **Status:** Open — NO LONGER LATENT as of WP11 (2026-09-22), and that is a change in kind rather
 than in likelihood. This entry was filed while `adopt_install_framework` SKIPPED collisions, which
 kept the operator's bytes and made a misattributed path cosmetic. WP11 ships D1 framework-wins: the
@@ -22600,11 +22746,13 @@ switches off.
 
 ## BL-304: the not-writable hooks arm prints `[FAIL] Cannot create project directory` over an unwritable HOOKS directory — `2>/dev/null` does not suppress it, because `print_fail` writes to stdout
 
+**Severity:** Low — added 2026-12-22 from the entry's Status: a wrong message immediately before the right one;
+nothing is mis-written and no check is weakened
 **Status:** Open — a messaging defect in the package whose subject is false receipts. Nothing is
 mis-written, no gate is weakened and the refusal itself is correct; the operator is told the wrong
 thing about the wrong directory, immediately before being told the right thing.
 
-**Found:** 2026-09-18 by the pre-PR adversarial review of the `## BL-290:`/`## BL-291:`/`## BL-294:`/
+**Logged:** 2026-09-18 (spelled **Found:** until 2026-12-22; see `# BL-093-OPEN-FIELDS`) by the pre-PR adversarial review of the `## BL-290:`/`## BL-291:`/`## BL-294:`/
 `## BL-295:` closure, while trying to refute the claim that all five step-0 refusals name their
 condition cleanly. Re-measured by the closure's author before filing.
 
@@ -22678,12 +22826,14 @@ WP10b owns), `## BL-233:` (residual 15, the vacuity floor), `docs/messaging-stan
 
 ## BL-305: `tests/test-bl225-staging-preflight.sh`'s T9 marker scan does not exclude COMMENTS, so a comment naming `adopt_touched_disk` satisfies it for every writer in the same function
 
+**Severity:** Low — added 2026-12-22 from the entry's Status: a vacuous check rather than a live hole; the writers it
+passes over are provably safe
 **Status:** Open — the writers it currently passes over are all provably safe, so this is a vacuous
 check rather than a live hole. It is filed because the check is the one standing between a new
 adoption writer and `# BL-225-REFUSE-HONEST`'s "nothing was written" claim, and a check anyone can
 satisfy with prose is not that.
 
-**Found:** 2026-09-19 by accident, while building WP10b/1 (PR #436). A new function's explanatory
+**Logged:** 2026-09-19 (spelled **Found:** until 2026-12-22; see `# BL-093-OPEN-FIELDS`) by accident, while building WP10b/1 (PR #436). A new function's explanatory
 comment named the marker in order to say the function deliberately does NOT use one — and T9 went
 green over two genuinely unmarked writers. Removing the token from that single comment flipped it
 straight to RED, which is how a comment-satisfiable check announces itself.
@@ -22726,9 +22876,18 @@ vacuity floor — the same class one surface over).
 
 ## BL-306: fourteen tools declare a `min_version` that nothing enforces
 
+**Logged:** 2026-09-21 (split out of `## BL-289:`; header first committed in `7578fb92`)
+**Severity:** Medium (added 2026-12-22, assessment of 2026-12-14) — the Claude Code floor generated projects rely on (2.1.321, Decision B1) is declared nowhere
+that is checked; the tool matrix still says 2.0.0
 **Status:** Open — split out of `## BL-289:` on 2026-09-21 by Karl's scope ruling (gitleaks only, for
 now), so that the enforcement question for the rest is decided on its own terms rather than carried in
 on the back of a secrets fix.
+
+**Assessment 2026-12-14 (added 2026-12-22; S14, WP1c).** Karl's Decision B1 (2026-12-15) sets the minimum Claude Code
+for generated projects at 2.1.321: it enables the hook `onFailure` policy (2.1.295, `## BL-391:`) and Fable 5.2 (the
+model-config docs require 2.1.321). On `c48b0caf`, `jq -r '.tools[] | select(.name == "Claude Code") | .min_version'
+templates/tool-matrix/common.json` → `2.0.0`, below features the framework already relies on. WP1c moves it to
+2.1.321. Whether anything enforces that floor, rather than declaring it, is still this entry's open question.
 
 **What is measured** (2026-09-21, `templates/tool-matrix/common.json`, derived not transcribed —
 `jq -r '[.tools[] | select(.min_version != null)] | length'`): **15** tools declare a `min_version` —
@@ -22758,6 +22917,8 @@ resolution rather than a status word — plus a migration position for hosts tha
 
 ## BL-307: `local a="$1" b="$a/x"` — one `local` statement never sees its own earlier assignment, and the wrong value is silent
 
+**Severity:** Low — added 2026-12-22 from the entry's Status: three sites remain, two harmless only by accident of
+bash's dynamic scoping and one not obviously either
 **Status:** Open — **four** sites carried the shape when this was filed; **three remain**, the fourth
 having been fixed here. Two of the three are harmless only by accident of bash's dynamic scoping and
 one is not obviously either.
@@ -22767,7 +22928,7 @@ table as the population. The missed site is the one that is actually wrong — t
 this surface" history CLAUDE.md records, reproduced inside the entry written about a bug found by
 that same class. Found by adversarial review.)*
 
-**Found:** 2026-09-22 while building WP7/1's `adopt_write_adoption_record`, whose first draft wrote
+**Logged:** 2026-09-22 (spelled **Found:** until 2026-12-22; see `# BL-093-OPEN-FIELDS`) while building WP7/1's `adopt_write_adoption_record`, whose first draft wrote
 `local root="$1" report="$2" log="$root/APPROVAL_LOG.md"`. Every run refused with
 `APPROVAL_LOG.md is not there, so the Adoption Record has nowhere to go` — against a project whose
 log was exactly where it should be. `log` was `/APPROVAL_LOG.md`.
@@ -22956,6 +23117,8 @@ integrity suite that is a neighbour of the renamed script).
 
 ## BL-309: twenty-four absence assertions in eight suites grep for `integer expression`, which bash 5.3 reworded, so where the script under test runs under 5.3 they cannot fail
 
+**Severity:** Low — added 2026-12-22 from the entry's own text: 24 test assertions cannot fail where the script under
+test runs under bash 5.3; no product behaviour is wrong
 **Status:** Open — entry only, the sweep asked for on #419 ("the 'assertion that cannot fail'
 shape is worth the wider sweep you suggested; file it as a follow-up entry rather than folding it
 in"). No fix is on this branch. A pending fix for #420 covering the three sites in
@@ -22965,7 +23128,8 @@ in"). No fix is on this branch. A pending fix for #420 covering the three sites 
 8 suites cannot fail today where the script under test runs under 5.3 (the title's figure);
 22 in 7 suites will still be unable to fail once the pending three-site fix for #420 lands.
 
-**Found:** 2026-09-17 in #420, in one suite. Swept 2026-09-22 over `tests/` at `d95520f`; the
+**Logged:** 2026-09-23 (added 2026-12-22: the header was first committed in `45f10a87` on that date). **Found:**
+2026-09-17 in #420, in one suite. Swept 2026-09-22 over `tests/` at `d95520f`; the
 same sweep on 2026-09-23 at `32832a3` and on 2026-09-26 at `19d27e3` returns identical results.
 
 **The shape.** A test captures the output of the script under test and asserts that a shell
@@ -23062,12 +23226,14 @@ demonstration), #419 (where the follow-up was asked for), the pending fix for #4
 
 ## BL-310: brownfield adoption's residuals, carried from `## BL-242:` when that entry closed
 
+**Severity:** unrated — added 2026-12-22: a tracking entry for `## BL-242:`'s residuals; each row carries its own
+weight and is rated when it is worked
 **Status:** Open — a tracking entry. Each line below was recorded inside `## BL-242:` as found and not
 fixed; closing that entry would otherwise have dropped all of them off the what's-open list. **Verify
 each against `main` before working it** — they were recorded at different commits, and a later package
 may have closed one without saying so here.
 
-**Filed:** 2026-09-27, when BL-242 closed (all designed packages shipped, PR #455 the last).
+**Logged:** 2026-09-27 (spelled **Filed:** until 2026-12-22; see `# BL-093-OPEN-FIELDS`), when BL-242 closed (all designed packages shipped, PR #455 the last).
 
 | # | Residual | Where in `## BL-242:` |
 |---|---|---|
@@ -23859,6 +24025,9 @@ Group E and `tests/test-brownfield-wp10a-tool-resolution.sh` X5 now name the new
 
 ## BL-317: a Phase 3 check of test strength, not only test order
 
+**Logged:** 2026-10-01 (added 2026-12-22: the header was first committed in `f0d30301` on that date)
+**Severity:** unrated — added 2026-12-22: a design gap deferred by Karl on 2026-10-01; the entry states the gap but
+not its weight
 **Status:** Open — DEFERRED (design to be done; decided 2026-10-01 by Karl).
 
 **The gap.** The `## BL-072:` TDD check (`pre-commit-gate.sh`) enforces that tests come first — a
@@ -24411,6 +24580,9 @@ are below.**
 
 ## BL-319: refreshing a project's Development Guardrails settings (`.claude/settings.json`)
 
+**Logged:** 2026-10-05 (added 2026-12-22: the header was first committed in `a3dc33e0` on that date)
+**Severity:** Low — added 2026-12-22 from the entry's motivating case: a Guardrails release that changes settings
+reaches new projects only; the measured case is six legacy deny rules that print a warning at startup
 **Status:** Open — DEFERRED (decided 2026-10-05 by Karl, with `## BL-318:` G5).
 
 **The gap.** `## BL-318:` G5's update (`scripts/refresh-guardrails.sh`, which runs the clone's
@@ -25598,6 +25770,10 @@ AWK-STDIN (T17, T41, T47), AWK-COMMENT (T45), AWK-HEREDOC to the first command (
 **Severity:** Medium
 **Status:** Open
 
+**Contributor batch, 2026-12-22.** Taken in-house by Karl's Decision Q1 (2026-12-15), built in WP1a; the GitHub check
+of 2026-12-15 found nothing the contributor had submitted (no PR or issue since 2026-10-01, no comment since
+2026-10-09). The PR that fixes it closes #470, crediting the reporter.
+
 **What.** `pa_check` in `scripts/pre-commit-gate.sh` holds a Bash call while `.claude/pending-approval.json`
 exists only when `_is_git_commit` or `_is_gh_pr_create` matches. `git merge`, a merging `git pull`,
 `git cherry-pick`, `git revert`, `git rebase --continue`, `git am` and `git -C <dir> commit` pass; the
@@ -25620,6 +25796,11 @@ covers none of these commands.
 **Severity:** Medium
 **Status:** Open
 
+**Contributor batch, 2026-12-22.** Taken in-house by Karl's Decision Q1 (2026-12-15), built in WP1a; the GitHub check
+of 2026-12-15 found nothing the contributor had submitted (no PR or issue since 2026-10-01, no comment since
+2026-10-09). The PR that fixes it closes #472 and #485, crediting the reporter. Re-checked on `c48b0caf`: a
+PreToolUse probe of `scripts/pre-commit-gate.sh` with `gh pr new --fill` returns no decision (allowed).
+
 **What.** `_is_gh_pr_create` in `scripts/pre-commit-gate.sh` matches the literal `gh pr create`. gh documents
 `gh pr new` as its alias, and `gh api repos/<owner>/<repo>/pulls` with `-X POST` (or with `-f`/`-F` fields, which
 make gh send a POST) also opens a pull request. Neither is classified, so the Build Loop step count, the UAT check
@@ -25636,6 +25817,10 @@ only the outer command cannot see (#485 discusses options).
 **Severity:** Medium
 **Status:** Open
 
+**Contributor batch, 2026-12-22.** Taken in-house by Karl's Decision Q1 (2026-12-15), built in WP1a; the GitHub check
+of 2026-12-15 found nothing the contributor had submitted (no PR or issue since 2026-10-01, no comment since
+2026-10-09). The PR that fixes it closes #473, crediting the reporter.
+
 **What.** The pull-request block in `scripts/pre-commit-gate.sh` (after the comment "For PR creation: additional
 checks") refuses only when `BUILD_STEPS_DONE` is greater than 0 and less than 5, so a feature opened with
 `--start-feature` and nothing recorded passes. The commit side (`require_build_loop_state_for_commit`) refuses a
@@ -25648,6 +25833,10 @@ the feature-present test already exempts the no-loop state.
 **Category:** Bug (enforcement)
 **Severity:** Medium
 **Status:** Open
+
+**Contributor batch, 2026-12-22.** Taken in-house by Karl's Decision Q1 (2026-12-15), built in WP1e as its own small
+PR after WP1a; the GitHub check of 2026-12-15 found nothing the contributor had submitted (no PR or issue since
+2026-10-01, no comment since 2026-10-09). The PR that fixes it closes #474, crediting the reporter.
 
 **What.** `complete_step` in `scripts/process-checklist.sh` accepts `uat_session` steps when no session was
 started and never sets `uat_session.started_at`; only `start_uat` writes it. The pull-request block in
@@ -25664,6 +25853,10 @@ treat recorded steps without `gate_passed` as a session in progress.
 **Severity:** Medium
 **Status:** Open
 
+**Contributor batch, 2026-12-22.** Taken in-house by Karl's Decision Q1 (2026-12-15), built in WP1a; the GitHub check
+of 2026-12-15 found nothing the contributor had submitted (no PR or issue since 2026-10-01, no comment since
+2026-10-09). The PR that fixes it closes #476, crediting the reporter.
+
 **What.** `check_commit_message` in `scripts/process-checklist.sh` tests the subject with
 `^feat(\([^\)]*\))?!?:[[:space:]]`, case-sensitively, and exits 0 for anything else; the second copy of the same
 pattern ("Same feat regex as check_commit_message") does the same. Conventional Commits 1.0.0 item 15 says the
@@ -25676,6 +25869,10 @@ enforcement and no message saying so.
 **Category:** Bug (correctness)
 **Severity:** Medium
 **Status:** Open
+
+**Contributor batch, 2026-12-22.** Taken in-house by Karl's Decision Q1 (2026-12-15), built in WP1e as its own small
+PR after WP1a; the GitHub check of 2026-12-15 found nothing the contributor had submitted (no PR or issue since
+2026-10-01, no comment since 2026-10-09). The PR that fixes it closes #466, crediting the reporter.
 
 **What.** `verify_init` prints `[FAIL]` lines and "Phase 2 initialization incomplete" but has no non-zero exit
 path, so `--verify-init && <next step>` proceeds either way. `--start-phase1`, `--start-phase3` and
@@ -25692,6 +25889,10 @@ no evidence arm for those steps.
 **Category:** Bug (enforcement)
 **Severity:** Medium
 **Status:** Open
+
+**Contributor batch, 2026-12-22.** Taken in-house by Karl's Decision Q1 (2026-12-15), built in WP1e as its own small
+PR after WP1a; the GitHub check of 2026-12-15 found nothing the contributor had submitted (no PR or issue since
+2026-10-01, no comment since 2026-10-09). The PR that fixes it closes #467 and #471, crediting the reporter.
 
 **What.** In `complete_step` (`scripts/process-checklist.sh`), `phase4_release:handoff_tested` accepts anything
 matching `docs/test-results/*handoff*`, including an empty file from `touch`.
@@ -25713,6 +25914,10 @@ zero-byte file.
 **Category:** Bug (enforcement)
 **Severity:** Low — the framework's own writers store integers; reaching it needs a hand edit or a damaged file
 **Status:** Open
+
+**Contributor batch, 2026-12-22.** Taken in-house by Karl's Decision Q1 (2026-12-15), built in WP1e as its own small
+PR after WP1a; the GitHub check of 2026-12-15 found nothing the contributor had submitted (no PR or issue since
+2026-10-01, no comment since 2026-10-09). The PR that fixes it closes #468, crediting the reporter.
 
 **What.** `start_feature` reads `features_since_last_health_check` with `jq '… // 0' … || echo "0"` and tests
 `[ "$health_count" -ge 4 ] 2>/dev/null`. A string `"5"` or `4.0` makes the test error, the error is discarded, and
@@ -26172,6 +26377,10 @@ under a path with a space and a backslash, and a real `init.sh` scaffold through
 **Severity:** Low — a resumed or compacted session can write a stale date into briefs and messages
 **Status:** Open
 
+**Contributor batch, 2026-12-22.** Taken in-house by Karl's Decision Q1 (2026-12-15), built in WP1e as its own small
+PR after WP1a; the GitHub check of 2026-12-15 found nothing the contributor had submitted (no PR or issue since
+2026-10-01, no comment since 2026-10-09). The PR that fixes it closes #423, crediting the reporter.
+
 **What.** Claude Code states the date once at session start, so a session resumed on a later day or compacted
 carries a stale date. `scripts/resume.sh` prints owed write-ups as `<id> — due <due_by>` and never prints today's
 date; `scripts/delta.sh --status` already computes the state and days for the same rows. The contributor's project
@@ -26274,6 +26483,10 @@ branch protection only, so a repository protected by rulesets alone would read a
 **Category:** Bug (enforcement)
 **Severity:** Medium
 **Status:** Open
+
+**Contributor batch, 2026-12-22.** Taken in-house by Karl's Decision Q1 (2026-12-15), built in WP1e as its own small
+PR after WP1a; the GitHub check of 2026-12-15 found nothing the contributor had submitted (no PR or issue since
+2026-10-01, no comment since 2026-10-09). The PR that fixes it closes #488, crediting the reporter.
 
 **What.** `## BL-280:` made `scripts/test-gate.sh` say when GitHub's issues are not counted (no `SEV-1`/`SEV-2`/
 `SEV-3` label exists). When BUGS.md exists, the counts come from it alone, so a header-only BUGS.md gives a clean
@@ -26426,6 +26639,11 @@ the same at `83d75f0`, with the hardened check: 262 passed, none touched. In
 **Category:** Gap
 **Severity:** Low
 **Status:** Parked (2026-10-09) — not decided by Karl; `## BL-341:` decided only the reviewer-identity check
+
+**Assessment 2026-12-14 (annotated 2026-12-22).** An answer now exists: the native `/code-review <level>` recorded with
+`scripts/record-pr-review.sh --reviewer code-review` (the record takes any reviewer name; `## BL-341:` is Won't Fix).
+The assessment plan's WP6 makes `scripts/check-pr-review.sh` name that instead of the agent init.sh never ships,
+and closes this entry and issue #475 when it does.
 
 **What.** When a push has no recorded review, `scripts/check-pr-review.sh` tells the user "Ask your agent to
 dispatch the pr-reviewer". The agent definition lives only in the framework clone's `.claude/agents/`; init.sh does
@@ -27024,7 +27242,8 @@ project"), before `44b3d13`.
 `ea9361a0`, "Re-measured 2026-10-29" below; fifteen legs fitted to ubuntu-26.04 in `d153ea48`, "Re-fitted for
 ubuntu-26.04" below; bl311-d-relayed-escape back in `rest` in `e51e09e5`). The fifteen legs' first runs on
 ubuntu-26.04, PR #530's, are in "Measured on 26.04, and one move back" below. Sixteen legs since 2026-12-08 in
-`df753a7f`: "Refit (2026-12-08, Karl's ruling L1)" below.
+`df753a7f`: "Refit (2026-12-08, Karl's ruling L1)" below. Superseded as the lane-balance record by `## BL-397:`
+(2026-12-15, the assessment's S12): later re-pins and leg-time notes go there, not here.
 
 **What.** On `main` run 39003021516 (push of `08e940f`, after the eleventh leg, PR #510), `unit-shard (adopt)`
 took 640s and `unit-shard (slow-misc)` 620s of the 720s cap (`timeout-minutes: 12`); `approval` took 265s.
@@ -28754,6 +28973,15 @@ check derives its requirement at SessionStart from four settings files — so th
 alone, is what an edit would have to reach
 **Status:** Open
 
+**Assessment 2026-12-14 (added 2026-12-22; S11, WP10).** Two more off-switches belong in this entry's measurement:
+`disableAllHooks: true` in any settings file the session reads (settings reference), and a mod's `tool.check`
+approving a call a PreToolUse hook blocked, when no managed settings exist (permissions docs, "Precedence among rules,
+hooks, and mods"). Neither is named in the threat list above; before this paragraph, `command grep -n
+'disableAllHooks' solo-orchestrator-backlog.md` found it only in `## BL-353:`, as a kept key in adoption's settings
+composition. The assessment's remedy is
+an optional file-based managed-settings tier for the strict level, which closes both; Karl's Decision E1 (2026-12-15)
+covers the permission block (`## BL-414:`), not this tier, so the tier needs its own ruling.
+
 **What.** Nothing stops a session from editing its own `.claude/settings.json` (drop a hook, widen a matcher), or the
 tracked `.claude/manifest.json` `.mcp.qdrant_required` row. Removing the `settings.local.json` Qdrant entry alone does
 NOT switch the accumulation check off (measured 2026-11-10 by this branch's review, `accum_requirement_state` with the
@@ -28811,7 +29039,15 @@ beyond the render suites. Depends on nothing in the Guardrails repo: it removes 
 **Logged:** 2026-11-10 (`## BL-369:`, accepted item 5)
 **Category:** Design note (generated project layout)
 **Severity:** Low
-**Status:** Open — DEFERRED (Karl 2026-11-10: filed as a design note only; the approved batch `## BL-370:`–`## BL-372:` and `## BL-356:` come first)
+**Status:** Open — undeferred by Karl's Decision K1 (2026-12-15), to start after WP7 (`## BL-409:`) proves the
+pattern on the framework's own `CLAUDE.md`. Previously "Open — DEFERRED (Karl 2026-11-10: filed as a design note only;
+the approved batch `## BL-370:`–`## BL-372:` and `## BL-356:` come first)"; that batch is done except `## BL-371:`.
+
+**Assessment 2026-12-14 (undeferred 2026-12-22).** The assessment's S9: the generated `CLAUDE.md` is 296 lines and
+30,537 bytes with no `@` imports and no `.claude/rules/` (measured on its run-A scaffold). WP8 widens this entry from
+platform guidance to phase-specific procedure (UAT, Phase 3/4 step detail, "When a hook blocks you") moved into
+vendored skills, with platform guidance in `.claude/rules/` with `paths:`. The root file stays, because scripts read it
+(`## BL-322:` S2). Related: `## BL-092:`.
 
 **What.** Claude Code loads `.claude/rules/*.md` natively, at project and user scope, and a rule with a `paths:`
 frontmatter glob "loads when Claude uses the Read, Write, or Edit tool on a matching file" (also for a single-file
@@ -29375,6 +29611,13 @@ rendered finds nothing it rendered, and `--finish` reproduces the same commit su
 **Severity:** Medium — between adoption and the assessment the agent has no pointer to the project's platform rules
 **Status:** Open
 
+**Split 2026-12-22 (assessment of 2026-12-14, S4; WP4a).** The wrong UAT path below is not an adoption defect: it is
+wrong in every generated project, greenfield included, and its fix is one line in `templates/generated/claude-md.tmpl`.
+It moved to `## BL-405:` with the other known-wrong template text, so it does not wait on this entry's two decisions.
+This entry keeps the adoption half: the `undecided` platform and language, the `templates/generated/*.tmpl` and
+`docs/platform-modules/` citations an adopted project cannot resolve (`## BL-366:`), the CHANGELOG line, and the
+sibling `CLAUDE-<platform>.md` files.
+
 **What.**
 - `Platform: undecided` and `Primary Language: undecided`, in the same adoption that installed the Guardrails with
   `profile: mobile-app` and recorded `discovery.buildTools: kotlin`. The render (`adopt_write_framework_docs`,
@@ -29417,7 +29660,19 @@ why they do not.
 registration stays automatic, `## BL-369:`)
 **Severity:** Medium — every session started in the project silently stops reading and writing the operator's
 existing memory collection
-**Status:** Open
+**Status:** Open — re-measure first (below)
+
+**Assessment 2026-12-14 and Karl's ruling of 2026-12-16 (added 2026-12-22).** Re-measure this entry's premise before
+fixing it. Claude Code's docs say "`settings.json` does not read an `mcpServers` key" (assessment S7, verified against
+the debug docs in its § 11); project servers live in `.mcp.json` or, at local scope, in `~/.claude.json`. So the
+`.claude/settings.local.json` server this entry describes may never load, and the "shadowing" may not happen. The
+measurement needs an interactive session (`/mcp`) in a scaffolded project — a job for Karl or that project's session
+(WP5). **Karl, 2026-12-16:** projects are kept apart in Qdrant by tagging each project in one shared collection, so
+they stay separate and searchable; there are no per-project collections. So the per-project `mcpServers` entry that
+`init.sh` (the `cat > .claude/settings.local.json` heredoc with `"--collection-name", "$PROJECT_NAME"`) and adoption
+(`scripts/lib/adopt/adopt-session.sh`, `# BL-242-SESSION-MCP`) write is to be removed, not moved to a documented scope;
+the generated `CLAUDE.md` and the Stop reminder (`## BL-406:`) state the tagging convention. Both writers are still on
+`c48b0caf` (`command grep -n 'collection-name' init.sh scripts/lib/adopt/adopt-session.sh`).
 
 **What.** The operator had a Qdrant MCP server registered at user scope, pointing at his one collection.
 `adopt_write_session_layer` (`# BL-242-SESSION-STAGE`) found it registered (`_adopt_session_qdrant` →
@@ -29797,12 +30052,27 @@ writes a fixed file with none of the `.claude/` runtime lines — a writer older
 
 **Logged:** 2026-12-07 (split out of `## BL-370:` at its close; that entry's "Step 2 — deferred" paragraph holds the
 design notes verbatim)
-**Category:** Performance (hook cost) — follow-up
-**Severity:** Low — `## BL-370:`'s fast path already cut a token-less Bash call from 33 ms to 5 ms; this removes the
-remaining process start
+**Category:** Performance (hook cost) — follow-up; reframed 2026-12-22 as enforcement (fail-closed hook policy)
+**Severity:** Medium — re-rated 2026-12-22 from Low (assessment of 2026-12-14, S1): Solo's PreToolUse handlers carry
+no `onFailure` and no `timeout`, so a missing, crashing or timed-out `pre-commit-gate.sh` or `session-mcp-gate.sh`
+lets the tool call through; the git hooks still cover commit and push, which is why it is not High. The original
+rating read "Low — `## BL-370:`'s fast path already cut a token-less Bash call from 33 ms to 5 ms; this removes the
+remaining process start"
 **Status:** Open — DEFERRED (decided 2026-11-10 with `## BL-370:`; blocked on (a) a ruling on a minimum Claude Code
 version of 2.1.295 for generated projects, (b) measuring how an older build treats unknown handler fields, which is
-undocumented, and (c) `## BL-353:` hook-roster propagation to adopted and upgraded projects)
+undocumented, and (c) `## BL-353:` hook-roster propagation to adopted and upgraded projects). Blocker (a) is resolved
+(Decision B1, below); (b) and (c) remain.
+
+**Assessment 2026-12-14 (re-rated 2026-12-22).** The point of this entry is now fail-closed enforcement, not speed:
+`onFailure: "block"` and an explicit `timeout` on every Solo PreToolUse handler, `NotebookEdit` added and the legacy
+`MultiEdit` dropped in the matchers (the bypass detector's `Bash|Write|Edit|MultiEdit` at `# BL-277-MATCHER`; the MCP
+check matches `Write` and `Edit` only), and a roster migration keyed on matcher and policy so
+existing projects receive it (WP1c). On `c48b0caf`, `command grep -c 'onFailure' scripts/lib/claude-settings.sh`
+→ 0: `soif_register_hook_roster` writes Solo's handlers as bare `{type, command}`; the only writers of `onFailure` are
+the Guardrails paths (`scripts/lib/guardrails.sh`, `scripts/refresh-guardrails.sh`; `## BL-375:`). Karl's Decision B1 (2026-12-15) sets the generated-project floor at Claude Code 2.1.321, above the 2.1.295
+that `onFailure` needs, so blocker (a) is gone and `templates/tool-matrix/common.json`'s Claude Code `min_version`
+(2.0.0 on `c48b0caf`) moves to 2.1.321 (`## BL-306:`). Blocker (b) is WP1c's first step. Blocker (c) is `## BL-353:`,
+still Open. The `if` filter, this entry's original subject, can follow once the handlers carry the policy.
 
 **What.** One PreToolUse handler per command shape — `Bash(git commit *)`, `Bash(git push *)`, `Bash(gh pr *)`,
 `Bash(gh repo *)`, `Bash(git merge *)`, `Bash(git revert *)`, `Bash(git cherry-pick *)`, the `SOIF_*` assignments and
@@ -30243,3 +30513,432 @@ one or more per new marker, are listed in the pull request.
   under `set -e`, which is what stops the upgrade.
 - When a later helper's pre-backup refuses, the earlier helpers were already backed up; the re-run backs them up again
   as `.bak.<YYYY-MM-DD>.2` with the same bytes. Harmless, and left so.
+
+## BL-303: `install-contributor-hooks.sh` refuses a linked worktree, so a worktree commit lands with SAST NOT ENFORCED
+
+**Logged:** 2026-12-22 (issue #431, filed 2026-09-17; its promised BL-303 was never filed — assessment of 2026-12-14,
+S15 and § 8. The number was still free: `command grep -c '^## BL-303:' solo-orchestrator-backlog.md` → 0 on
+`c48b0caf`, and `git grep -n 'BL-303'` → no hits; one commit message names it only in an ignore footer.)
+**Category:** Defect (contributor tooling)
+**Severity:** Medium — a contributor following CONTRIBUTING's one-worktree-per-change flow commits with the SAST arm
+off, and is told so only by a line in the commit output
+**Status:** Open
+
+**What.** The installer's first guard is `if [ ! -d "$ROOT/.git" ] || [ ! -f "$ROOT/scripts/lib/hook-templates.sh" ]`.
+In a linked worktree `.git` is a file (`gitdir: …/.git/worktrees/<name>`), so the guard reads the worktree as not a
+checkout. Reproduced on `c48b0caf` in the linked worktree `.claude/worktrees/wp0`: `bash
+scripts/install-contributor-hooks.sh </dev/null` → `[FAIL] not a framework checkout root: need ./.git and
+./scripts/lib/hook-templates.sh here.`, rc 1, and no `.semgrep` in the worktree. The shared hooks in the main clone's
+hooks directory still run for worktree commits, which is why this goes unnoticed; the gitignored `.semgrep` symlink
+that `## BL-261:` lays per checkout is never laid, so the pre-commit hook prints `SAST NOT ENFORCED` and the commit
+lands. Same family as `## BL-290:` (a linked worktree among the places git does not keep hooks where the code
+assumes), on the contributor side. The Open `## BL-209:` census of worktree-blind tooling already lists
+`install-contributor-hooks.sh`; this entry is that row's issue (#431) and its measured effect, and a fix for either
+closes both.
+
+**Direction (the issue's options; not decided).** (1) Resolve the git directory with `git rev-parse --git-dir` and
+`--git-common-dir`, accept a worktree, install the shared hooks once in the common directory and lay the per-checkout
+`.semgrep` symlink in the worktree; (2) keep refusing, say why and what to run, and make the commit hook refuse when
+its SAST config is absent; (3) both, with the attested skip the other arms use. Pin it with a suite that builds a
+linked-worktree fixture and fails on `main`. Close #431 with the PR, crediting the reporter.
+
+## BL-399: the `--no-verify` arm of `pre-commit-gate.sh` misses `git push --no-verify`, `git commit -n`, `git -C`, and `core.hooksPath` set on the command line
+
+**Logged:** 2026-12-22 (assessment of 2026-12-14, S22, the push arm and the commit-side shapes; WP1a)
+**Category:** Gap (enforcement — commit-time and push-time checks)
+**Severity:** Medium; High in a scaffold without the Guardrails — the push shape is open in every scaffold, and the
+commit shapes are closed only by the Guardrails' `enforce-evaluate.sh`
+**Status:** Open
+
+**What.** The arm is `if _is_git_commit "$COMMAND" && echo "$COMMAND" | grep -qE -- '--no-verify'`, and
+`_is_git_commit` needs `commit` immediately after `git`. Probed on `c48b0caf` by feeding PreToolUse JSON to
+`scripts/pre-commit-gate.sh` from a scratch repository with an `origin` remote:
+```
+deny             <= git commit --no-verify -m x
+allow(no output) <= git commit -n -m x
+allow(no output) <= git -C . commit --no-verify -m x
+allow(no output) <= git -c core.hooksPath=/dev/null commit -m x
+allow(no output) <= git push --no-verify origin main
+deny             <= git push -f origin main
+```
+`git push --no-verify` skips the pre-push review check (`## BL-243:`). The assessment fed the same shapes to
+Guardrails 4.6.0's `enforce-evaluate.sh`: the three commit shapes rc 2 (refused), `git push --no-verify origin main`
+and `bash ./c.sh` rc 0 (allowed) — its `--no-verify` arm requires the word `commit`. Without a Guardrails clone
+(`## BL-403:`) all five are open.
+
+**Direction (WP1a).** First deny `git push --no-verify`. Then one shared git-command classifier: strip git's global
+options (`-c k=v`, `-C dir`, `--git-dir`, `--work-tree`) before matching the subcommand; deny `commit -n` and
+`core.hooksPath` set on the command line, matching what `enforce-evaluate.sh` already does; match `gh pr new` as well
+as `gh pr create` (`## BL-326:`). `## BL-325:` (the accepted `-C`/`-c` widening of the pending-approval hold),
+`## BL-327:` and `## BL-329:` are in the same file and land with it. Leave the fast path as it is
+(`# BL-370-FASTPATH-PREDICATE`): the full check cannot see inside a wrapper either, so changing it adds no
+enforcement. Record the wrapper route as a residual — no command-text check can see inside a script, and git's own
+hooks still run there unless the script passes `--no-verify`. One test case per shape, each with a mutation proof.
+Raise the push arm with the Guardrails repository through its own session (cross-repo rule).
+
+## BL-400: the security model is unwritten — phase approvals and tier state are files the agent writes, and Karl's Decision C2 binds them to records it cannot
+
+**Logged:** 2026-12-22 (assessment of 2026-12-14, S23; Karl's Decision C2, 2026-12-15; WP1d and WP11f)
+**Category:** Gap (security model — design decision record)
+**Severity:** High — the phase gate's evidence is a Markdown row the agent can write, and nothing says so
+**Status:** Open — decided: Karl, 2026-12-15, Decision C2 — close the cheap holes now (`## BL-399:`, `## BL-401:`)
+**and** make phase approvals records the agent cannot write
+
+**What.** `_cpg_gate_has_evidence` (`scripts/check-phase-gate.sh`) passes on a gate header plus a dated row in
+`APPROVAL_LOG.md`; the only control on who writes that row is template prose ("Prompt the Orchestrator…").
+`validate_approval_fields`' organizational self-approval check compares the Approver cell with the `git blame` author,
+but the agent commits under the operator's identity, and the personal tier has no such check. The Guardrails'
+`config-guard.sh` (4.6.0, read on this host) refuses edits to `.claude/approvals.jsonl`, `.claude/settings.json`,
+`.claude/settings.local.json` and `.claude/manifest.json`, but not to `APPROVAL_LOG.md`, `.claude/phase-state.json`
+or `.claude/process-state.json`. No entry records this as a design decision (the assessment's round 2, confirmed by
+this repository's session). Closest existing entries: `## BL-212:` (blame walker stops at Phase 1→2), `## BL-275:`,
+and `## BL-341:` (Won't Fix: a reviewer name the authoring agent writes proves nothing).
+
+**Direction.** WP1d: one paragraph in the README and the generated `CLAUDE.md` saying what the controls assume — a
+cooperative agent — and what the server-side, git-hook and Guardrails layers do and do not stop. WP11f (committed by
+C2, not optional): bind each phase-gate crossing to a Guardrails approval record (`.claude/approvals.jsonl`, written on
+UserPromptSubmit and protected by `config-guard.sh`) instead of a Markdown row. The record format is the Guardrails
+repository's, so agree it upstream with that repository's session first, and define the behaviour for scaffolds
+without the Guardrails, which `## BL-403:` keeps supported.
+
+## BL-401: two fail-open arms — `_bl072_tier_bypassable` treats a missing or unreadable `deployment` as the bypassable tier, and `framework-gate.sh` exits 0 without jq or its scripts
+
+**Logged:** 2026-12-22 (`## BL-258:` lead #6, recorded 2026-09-09 and never filed; widened by the assessment of
+2026-12-14, S23; WP1b)
+**Category:** Defect (enforcement — fail-open)
+**Severity:** High — a generated project whose tier key is gone gets the personal tier's warn-only TDD check whatever
+its tier, while `assert_choosable` fails closed on the same fact
+**Status:** Open
+
+**What.** On `c48b0caf`, `_bl072_tier_bypassable` (`scripts/pre-commit-gate.sh`) reads `.claude/phase-state.json`
+only under `[ -f "$ps" ] && command -v jq`, turns a jq failure into `""` (`|| echo ""`), and then `[ -z "$deployment" ]
+&& return 0` ("Mothership safety: no scaffolded tier -> bypassable"). So an absent file, an unparseable file, a file
+without `deployment` and a host without jq all take the bypassable branch — lead #6's "absent conflated with
+unparseable". The absent-file case is deliberate for the framework repository itself; the others also fire in a
+generated project. `scripts/lib/enforcement-level.sh` fails closed on the same missing key
+(`# BL-221-TIER-FAIL-CLOSED`), so the two `# BL-084-TIER-KEY` SYNC SIBLINGS disagree. Second arm: the
+`.git/hooks/framework-gate.sh` that `install-filesystem-gates.sh::write_gate_script` writes ends `exit 0` when jq is
+missing (`command -v jq >/dev/null 2>&1 || exit 0`) and when `process-checklist.sh` or `pre-commit-gate.sh` is not
+executable, at the strict level too. Lead #6's other half — the release-variable reader duplicated where one
+`get_release_vars` library would do — stays a lead in `## BL-258:`.
+
+**Direction (WP1b).** Block when `.claude/phase-state.json` exists but has no `deployment`, or cannot be parsed; a
+missing file stays bypassable (the framework repository, the `[ -f "$ps" ]` arm). Do not key it on
+`soloFrameworkCommit`: the assessment found 5 of 8 local projects without that pin, which would stay fail-open. Change
+every `# BL-084-TIER-KEY` sibling in the same PR (`pre-commit-gate.sh`, `check-phase-gate.sh`, `init.sh`,
+`scripts/lib/enforcement-level.sh`); tests pin the missing-file, missing-key and unparseable cases. `framework-gate.sh`
+blocks at the strict level when jq or its scripts are missing; because existing projects get that file only on
+re-install, add the migration to `--sync-framework`.
+
+## BL-402: no automated CI run executes `init.sh` — the product's entry point is tested only in a full lane that has never passed
+
+**Logged:** 2026-12-22 (assessment of 2026-12-14, S2; WP2)
+**Category:** Gap (CI coverage)
+**Severity:** High — `## BL-323:` (High) reached `main` through this gap
+**Status:** Open — decided: Karl's Decision T1 (2026-12-15) makes the init smoke job a required check after a green
+week; Decision J1 is the full-lane half (`## BL-085:`)
+
+**What.** On `c48b0caf`: `bash scripts/lint-tests-registered.sh --list` → 34 rows `unit-lane-exempt:init-sh-invoker`,
+and the three `tests/host-drivers/e2e-init*` suites also run `init.sh`; all 37 run only in the `full` job, which is
+`workflow_dispatch`-only. `gh run list --workflow tests.yml --event workflow_dispatch` → two runs ever, both
+`failure` (2026-07-18, 2026-07-26). So no pull request runs `init.sh`.
+
+**Direction (WP2).** An "init smoke" job on every PR: the `## BL-403:` `--no-install` switch and no remote creation
+(`--no-remote-creation` or a local-only host), as the hermetic-test rule and `lint-no-live-remote-in-tests.sh`
+require; `init.sh --non-interactive` per platform with a temp `HOME` and the pinned Guardrails fixture; then
+`check-phase-gate.sh` and the scaffold's own hook-roster check. Required on `main` after a green week (T1; Karl
+applies the branch-protection change). The seven host-driver suites outside the lane are `## BL-181:`'s; per-suite
+timings are `## BL-397:`'s.
+
+## BL-403: `init.sh` prints "Setup Complete" after the Guardrails failed to install, and its non-interactive path installs tools and clones unless told not to
+
+**Logged:** 2026-12-22 (assessment of 2026-12-14, S24; WP3)
+**Category:** Defect (silent success — setup)
+**Severity:** High — a scaffold without the Guardrails silently loses the layer that refuses the commit-side bypasses
+(`## BL-399:`), and its `CLAUDE.md` still describes them
+**Status:** Open
+
+**What.** On `c48b0caf`: a failed Guardrails clone in `init.sh` prints three `print_warn` lines ("Could not clone
+Development Guardrails for Claude Code after 2 attempts …") and goes on; `record_init_failure` has one caller, the
+`create_and_protect_remote` wrap (`command grep -n 'record_init_failure' init.sh`), so only remote and protection
+failures turn the banner into "Setup INCOMPLETE" (`## BL-064:`). The closing `bash
+"$PROJECT_DIR/scripts/verify-install.sh" --auto-fix || true` is never fed to `INIT_FAILURES`. The assessment's run A
+(no Guardrails clone, network denied) ended "Setup Complete", exit 0, after verify-install reported 9 manual issues and
+"Could not fix: Development Guardrails not cloned". The non-interactive path is not hermetic: `AUTO_INSTALL_TOOLS`
+defaults to `Y` (`response="${AUTO_INSTALL_TOOLS:-Y}"`, `## BL-057:`) and `bash init.sh --help-non-interactive`
+names it 0 times; `--no-install` does not exist (`command grep -c -- '--no-install' init.sh` → 0). The assessment also
+saw `AUTO_INSTALL_TOOLS=N` leave `tool-preferences.json` unwritten, giving a false "Platform module ( web.md) missing"
+and a dirty tree — its evaluator's run, not reproduced here or by this repository's session.
+
+**Direction (WP3).** (a) A `--no-install` flag: implies `AUTO_INSTALL_TOOLS=N`, no Guardrails clone or pull,
+`verify-install.sh` check-only; document `AUTO_INSTALL_TOOLS` in `--help-non-interactive`. (b) `record_init_failure`
+on specific failures only — the Guardrails clone or install, and the hook roster — not on any non-zero exit from
+`verify-install.sh`, whose manual issues include optional tools a fresh machine lacks. (c) Write
+`tool-preferences.json` on the decline path. (d) Render the Guardrails-dependent `CLAUDE.md` paragraphs only when the
+manifest shows the Guardrails installed. `## BL-296:`'s "non-fatal and carries on" describes behaviour; it is not a
+ruling, so (b) conflicts with no decision.
+
+## BL-404: no lint keeps the generated `CLAUDE.md` text true — a wrong path in the template went unnoticed since April
+
+**Logged:** 2026-12-22 (assessment of 2026-12-14, DEP-21; WP4c)
+**Category:** Gap (lint coverage — agent-facing text)
+**Severity:** Medium — every generated project inherits a wrong path or a wrong step list until someone reads it
+**Status:** Open
+
+**What.** `command grep -ln 'claude-md.tmpl' scripts/lint-*.sh` → no hits on `c48b0caf` (18 lint scripts). The
+template's UAT path (`## BL-405:`) has been wrong since `925b5644` (assessment § 6, H2), and the Phase 3/4 step lists
+drifted from `process-checklist.sh` until `3d5fe932` (H3).
+
+**Direction (WP4c).** A lint that renders the template into a scaffold and asserts every backticked path exists, with
+an allowlist for Phase 1+ artefacts that do not exist at scaffold time, and that each named step list equals the
+`process-checklist.sh` array it names (`BUILD_LOOP_STEPS` and its siblings).
+
+## BL-405: the generated `CLAUDE.md` template still emits known-wrong text — the UAT path, a booster line, a ticket-number heading, an `init.sh` line, and the model-fallback rule
+
+**Logged:** 2026-12-22 (assessment of 2026-12-14, S4, prompt-audit H2, M7, M8, L5; split out of `## BL-384:`; WP4a)
+**Category:** Defect (generated documents)
+**Severity:** Medium — every new project's agent is pointed at a file that does not exist and given rules that are
+stale
+**Status:** Open
+
+**What.** In `templates/generated/claude-md.tmpl` on `c48b0caf` (`command grep -n` each string):
+- the UAT template path `templates/uat/templates/test-session-template.html`, while `init.sh` copies it to
+  `tests/uat/templates/test-session-template.html` (the `cp "$SCRIPT_DIR/templates/uat/test-session-template.html"
+  tests/uat/templates/…` line);
+- the booster "extremely thorough" in the persona paragraph (also in `docs/builders-guide.md`);
+- the heading `### When a hook blocks you (BL-029 / BL-030)`;
+- the "Scripted setup" line telling a project to use `init.sh --non-interactive`, which projects do not ship
+  (misplaced, not false);
+- "If a security step is refused, re-run it on Opus" — the assessment found the fallback automatic by category, with
+  `claude-opus-4-8` as the name for a manual re-run.
+
+**Direction (WP4a).** Correct the path to `tests/uat/templates/`; delete the booster sentence; plain heading; move the
+`init.sh` line out of projects; rewrite the fallback rule. These reach existing projects only through `## BL-109:` S4.
+`## BL-404:` is the lint that would have caught the path.
+
+## BL-406: the Stop-hook Qdrant reminder prints plain stdout, which Claude does not receive on `Stop`
+
+**Logged:** 2026-12-22 (assessment of 2026-12-14, S6; WP5)
+**Category:** Defect (hook protocol)
+**Severity:** Medium — the reminder `## BL-369:` decided to keep never reaches the agent
+**Status:** Open
+
+**What.** On `c48b0caf`, `scripts/session-end-qdrant-reminder.sh` contains 0 `hookSpecificOutput`, 0 `"decision"` and
+0 `stop_hook_active` (`command grep -c`), and `scripts/lib/claude-settings.sh` registers it under `hooks.Stop`. The
+assessment's docs reading: a Stop hook's plain stdout is not shown to Claude; `hookSpecificOutput.additionalContext`
+is ("To give Claude one more instruction before it stops … return the instruction in the `additionalContext` field").
+`## BL-312:` cites the same docs for the TL;DR hook. Stop also fires at the end of every turn, not once per session.
+
+**Direction (WP5).** Emit `{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":…}}`, guarded by
+`stop_hook_active`, and state the project-tagging convention Karl set on 2026-12-16 (`## BL-385:`).
+
+## BL-407: MCP detection reads settings files and top-level `~/.claude.json`, and misses `.mcp.json` and the per-project block where `claude mcp add` writes by default
+
+**Logged:** 2026-12-22 (assessment of 2026-12-14, S7, the detection half; WP5)
+**Category:** Defect (MCP detection)
+**Severity:** Medium — a project-scoped or local-scoped Qdrant server reads as absent
+**Status:** Open
+
+**What.** `is_qdrant_mcp_entry_present` (`scripts/lib/helpers-full.sh`) reads `.mcpServers` from
+`soif_claude_settings_path` and from top-level `soif_claude_json_path`. On `c48b0caf`, `command grep -rn '\.projects\['
+scripts/ init.sh` → no hits, and `.mcp.json` appears only in adoption's archive and collision lists, never as a place
+detection reads. Claude Code keeps a local-scope server under `~/.claude.json` `.projects[<path>].mcpServers` and a
+project-scope server in `.mcp.json`. The configuration half (writing `mcpServers` into `.claude/settings.local.json`)
+is `## BL-385:`, where Karl ruled on 2026-12-16 to remove that entry.
+
+**Direction (WP5).** Detection reads `.mcp.json` and `~/.claude.json .projects[<path>].mcpServers`, alongside the
+existing user-scope probe; same for `scripts/session-test-gate-check.sh`'s reader (`# BL-356-LEDGER-ROOT-DERIVE`).
+Pin the Qdrant image digest and the `mcp-server-qdrant` version in the tool matrix in the same package (assessment
+S29).
+
+## BL-408: Solo Orchestrator supports the Claude Code CLI only — cloud, CI and headless sessions cannot satisfy the MCP check, and nothing says so
+
+**Logged:** 2026-12-22 (assessment of 2026-12-14, S17's cloud part with ANT-03 and ANT-15; Karl's Decision D1,
+2026-12-15; WP5)
+**Category:** Gap (supported surfaces)
+**Severity:** Medium — a session outside the local CLI is refused every edit by design, with no statement that it is
+unsupported
+**Status:** Open — DEFERRED (Karl, 2026-12-15, Decision D1). Trigger: when Solo supports cloud and headless sessions.
+Until then the MCP check stays fail-closed with the restart-and-attest escape.
+
+**What.** `scripts/session-mcp-gate.sh` denies every Write and Edit until a `qdrant-find` and a Context7 call have
+succeeded in the session; both requirements default to true (`# BL-233-FAILCLOSED-REQ`,
+`# BL-233-FAILCLOSED-REQ-C7`) and an absent ledger denies (the "CANNOT VERIFY" arm). Cloud, CI and headless sessions
+have no user-scope MCP servers, Superpowers or Guardrails clone, so they cannot satisfy it (ANT-03; the docs table
+"What carries over from your setup"). On `c48b0caf`, `command grep -rnE 'CLAUDE_CODE_REMOTE|cloud session|Claude Code
+on the web' init.sh scripts templates/generated CLAUDE.md docs/*.md` → 0. ANT-15: `claude-code-action` is used nowhere
+(`command grep -rliE 'claude-code-action|anthropics/' templates/pipelines` → 0; the assessment's own command,
+`'claude|anthropic'`, now matches 10 pipeline templates through `.claude/` state paths, so it no longer measures this).
+
+**Direction.** Now (WP5): record D1 in the README and the generated `CLAUDE.md` — "Solo Orchestrator supports the
+Claude Code CLI only. Online, cloud, CI and headless sessions are not supported yet; they will be addressed when Solo
+is updated for them." At the trigger: branch on `$CLAUDE_CODE_REMOTE` (the assessment's option D3) and consider
+`claude-code-action` as an opt-in CI template only.
+
+## BL-409: the framework `CLAUDE.md` is 730 lines, 405 of them one section of incident history
+
+**Logged:** 2026-12-22 (assessment of 2026-12-14, S8, prompt-audit H1, H8, H9, M16, M17; WP7)
+**Category:** Debt (agent context — framework repository)
+**Severity:** Medium — every session in this repository loads 46,746 bytes, past the docs' 40,000-character warning
+**Status:** Open
+
+**What.** On `c48b0caf`: `wc -lc CLAUDE.md` → 730 lines, 46746 bytes (the docs target under 200 lines); `## ENVIRONMENT
+TRAPS` is 405 lines by `awk '/^## /'` section sizes; the file still says "Verified 2026-07-23". The § HANDOFFS pointer
+names `docs/handoffs/2026-07-31-bl201-bl200-close.md` as current. The assessment lists the prompt-audit items still
+present: H1 (a grep recipe that prescribes the form it proves wrong), H8 (the handoff pointer), H9 (stale sizes), M16
+(eight draft-history passages), M17 (five all-caps headlines). The audit's own 17-hunk diff does not apply to `main`.
+
+**Direction (WP7).** Keep orientation, canonical commands and house rules under 200 lines. Move ENVIRONMENT TRAPS to
+`.claude/rules/bash-portability.md` (`paths: ["**/*.sh"]`) and the CI rules to `.claude/rules/ci.md` (`paths:
+[".github/**"]`), one rule line and one recipe per trap; measurements and draft history go to the entries they cite.
+Fix H1, H8 (say handoffs are untracked), H9 (recipes, not numbers), M16, M17; re-cut the audit's hunks rather than
+apply them. In the same PR extend `scripts/lint-bl-markers.sh`'s live prose surface to `.claude/rules/**`, and update
+the pointers to "CLAUDE.md § ENVIRONMENT TRAPS" and "CANONICAL COMMANDS" in `lint-evalprompts-portability.sh` and
+`lint-runner-label.sh`. Run `/doctor prompt-audit` against `main` afterwards. `## BL-373:` follows this.
+
+## BL-410: the reference platform has no CI leg — macOS and bash 3.2 are where Solo runs, and every runner is Ubuntu
+
+**Logged:** 2026-12-22 (assessment of 2026-12-14, S13; folds in `## BL-258:` lead #10's macOS half; WP9)
+**Category:** Gap (CI coverage — platform)
+**Severity:** Medium — three local-green, runner-red version splits are recorded in `CLAUDE.md` § ENVIRONMENT TRAPS,
+and each was found by a red CI run or a reviewer, not by a check
+**Status:** Open
+
+**What.** On `c48b0caf`: `command grep -rn macos .github/workflows | wc -l` → 0; every `runs-on` is `ubuntu-26.04`
+(`# BL-358-RUNNER-LABEL`); no workflow or lint runs shellcheck (the three hits are comments). `/bin/bash -n` (3.2.57)
+parses all 125 tracked `scripts/**/*.sh` and `init.sh`, so the parse is clean today; what is unguarded is behaviour
+that differs by version. The assessment counted 8 of 12 documented traps with no mechanical guard. Instances already
+filed: `## BL-183:`, `## BL-216:`, `## BL-238:`, `## BL-307:`, `## BL-309:`, `## BL-392:`.
+
+**Direction (WP9).** A `macos` leg running `bash -n` under `/bin/bash` plus a small smoke subset, or a `bash:3.2`
+container leg; shellcheck with a recorded baseline; population lints for `local` without assignment read under `set
+-u`, the `sed` `|` delimiter, and `timeout`; fix `## BL-392:`.
+
+## BL-411: workflow state is spread over tracked JSON files that repeat the same facts, and nothing reconciles them
+
+**Logged:** 2026-12-22 (assessment of 2026-12-14, S25; WP11)
+**Category:** Gap (state integrity)
+**Severity:** Medium — two readers of one fact can disagree; `## BL-401:` is one such pair
+**Status:** Open
+
+**What.** `init.sh` writes `.claude/phase-state.json` with `track`, `deployment` and `poc_mode` (the `PHEOF` heredoc),
+and `.claude/tool-preferences.json` carries `context.track`. The tier is read from both homes:
+`scripts/lib/enforcement-level.sh` reads `.deployment` from `.claude/manifest.json` (`# BL-221-TIER-FAIL-CLOSED`),
+and `_bl072_tier_bypassable` reads it from `.claude/phase-state.json`. The state files are tracked
+(`prepare_initial_state_for_commit`), so they move with branch switches, reverts and merges.
+`command grep -c -- '--reconcile' scripts/process-checklist.sh` → 0 on `c48b0caf`.
+
+**Direction (WP11).** A `process-checklist.sh --reconcile` mode — state against state, and state against
+`APPROVAL_LOG.md` — run at SessionStart; one home per fact.
+
+## BL-412: branch protection requires no status check — none on the personal tier, an empty context list on the organizational tier
+
+**Logged:** 2026-12-22 (assessment of 2026-12-14, S27; WP11)
+**Category:** Gap (server-side enforcement)
+**Severity:** Medium — a red CI run does not stop a merge on either tier
+**Status:** Open
+
+**What.** `host_configure_protection` in `scripts/host-drivers/github.sh` on `c48b0caf`: the `personal)` payload sends
+`"required_status_checks":null`; the `org)` payload sends `{"strict":true,"contexts":[]}`. The generated CI's
+phase-gate backstop reads `SOIF_PROTECTION_TOKEN`, and unset it only WARNs
+(`templates/pipelines/ci/github/typescript.yml`: "Unset -> empty string -> the gate WARNs (cannot verify)").
+Adjacent: `## BL-339:` (Closed), `## BL-271:`.
+
+**Direction (WP11).** Organizational tier: name the generated CI job as a required status context. Personal tier:
+offer it as opt-in.
+
+## BL-413: the Build Loop records order, not evidence — `tests_written`, `tests_verified_failing` and `implemented` complete on request
+
+**Logged:** 2026-12-22 (assessment of 2026-12-14, S28; WP11)
+**Category:** Gap (evidence)
+**Severity:** Medium — "tests verified failing" is a claim, not a recorded run
+**Status:** Open
+
+**What.** `BUILD_LOOP_STEPS=(tests_written tests_verified_failing implemented security_audit documentation_updated
+feature_recorded)`. `complete_step` in `scripts/process-checklist.sh` has evidence arms for `build_loop:security_audit`
+and Phase 3, Phase 4 and UAT steps, and none for the first three Build Loop steps (its case arms on `c48b0caf`). TDD
+ordering being warn-only on the personal tier is Karl's recorded decision (`## BL-072:`, Closed) and is not part of
+this entry.
+
+**Direction (WP11).** When `tests_verified_failing` is marked, record the failing run — command, exit code and tree
+hash — and refuse the step without one.
+
+## BL-414: the generated permission block allows bare `Bash` and `WebFetch(domain:*)` with no `ask` list
+
+**Logged:** 2026-12-22 (`## BL-258:` lead #8's generated-project half, recorded there 2026-09-15 as an observation for
+Karl; assessment of 2026-12-14, S10; Karl's Decision E1, 2026-12-15; WP10)
+**Category:** Gap (permissions — generated projects)
+**Severity:** Medium — every shell command is pre-approved in manual mode, and auto mode drops a rule this broad
+**Status:** Open — decided: Karl, 2026-12-15, Decision E1 — narrow allow rules plus `ask` for push and PR commands
+
+**What.** `soif_claude_settings_json` (`scripts/lib/claude-settings.sh`) on `c48b0caf` writes `allow`: `Read`, `Edit`,
+`Write`, `Glob`, `Grep`, `Bash`, the per-language `Bash(…)` rules from `soif_claude_lang_rules` (made redundant by
+bare `Bash`), and `WebFetch(domain:*)`; `deny`: `rm -rf /`, `rm -rf /*`, `curl * | bash`, `wget * | bash` and two
+`.env` reads; no `ask`. The assessment cites the permission-modes docs: from v2.1.283 auto mode is the built-in
+starting mode for terminal and VS Code sessions, and it drops broad allow rules. `WebFetch(domain:*)` widens sandbox
+egress. `docs/cli-setup-addendum.md` § 2 prescribes a narrower block than the one shipped (`## BL-258:` #8).
+
+**Direction (WP10).** Narrow allow rules, `ask` for push and PR commands, bare `WebFetch`; consider
+`autoMode.environment`. The managed-settings tier and `disableAllHooks` are `## BL-371:`'s.
+
+## BL-415: `init.sh --dry-run` does not refuse a target it will refuse for real
+
+**Logged:** 2026-12-22 (`## BL-199:`'s named residual, carried when that entry closed)
+**Category:** Defect (preview honesty)
+**Severity:** Low — no writes happen; the preview ends by recommending a command that will then be refused
+**Status:** Open
+
+**What.** `--validate-only` with an in-framework target exits 1 with the refusal; `--dry-run` exits 0 and prints "Re-run
+without --dry-run to execute" (measured in `## BL-199:`). Still true on `c48b0caf` by reading: `init.sh`'s early
+`guard_target_not_in_framework` call sits inside `if [ "$DRY_RUN" != true ]`, and `dry_run_summary` calls no guard.
+
+**Direction.** As `## BL-199:` set out: the flag half is a three-line change, but the README's tip is bare `./init.sh
+--dry-run` — the interactive path, where no target exists at the early guard — so the guard has to move into
+`dry_run_summary` too. Fix both halves together.
+
+## BL-416: `exportResults`'s newline replacement in the UAT template has no test
+
+**Logged:** 2026-12-22 (`## BL-263:` residual (c), carried when that entry closed)
+**Category:** Test coverage
+**Severity:** Low — the review that found it rated it minor; dropping the `g` flag breaks a Markdown table row in an
+exported result
+**Status:** Open
+
+**What.** `templates/uat/test-session-template.html`'s `exportResults` builds Markdown with `.replace(/\n/g, ' ')` on a
+tester's notes. Dropping the `g` leaves embedded newlines that break the table row. On `c48b0caf`,
+`tests/test-bl263-bl264-uat-template-dom.sh` names `exportResults` once, in a comment that scopes it out (it builds
+Markdown, not HTML, so it is not a sink).
+
+**Direction.** One case that exports a multi-line note and asserts a single table row.
+
+## BL-417: two `## BL-276:` residuals — six suites never measured for a stdin hang, and nothing catches the next unredirected reader
+
+**Logged:** 2026-12-22 (`## BL-276:` residuals 1 and 2, carried when that entry closed)
+**Category:** Gap (test harness — environment-dependent hang)
+**Severity:** Low — the twelve known sites are fixed and pinned; the open part is an unmeasured remainder and no
+detector
+**Status:** Open
+
+**What.** (1) `tests/test-bl099-guard-coverage.sh`, `tests/edge-cases-scripts.sh`, `tests/test-delta-wp5-hotfix-retro.sh`,
+`tests/test-enforcement-level-reconfigure.sh`, `tests/test-verify-install-fix-functions.sh` and
+`tests/upgrade-path-tests.sh` exceeded 300 s on both stdin shapes in `## BL-276:`'s sweep, so whether their runtime
+hides a hang is unknown. (2) No lint finds a command substitution that runs a stdin-reading script without a
+redirect; a thirteenth call site would be caught by nothing. Not re-measured on `c48b0caf`.
+
+**Direction.** Measure the six under a longer bound with a writer holding stdin open; for (2), the honest detector is
+that same run under a bound, which `## BL-276:` judged not buildable as a lint.
+
+## BL-418: `_soif_plan_recover_and_render` has no `intake-progress.platform` rung, so an adopted project's platform may recover as empty (lead)
+
+**Logged:** 2026-12-22 (`## BL-284:`'s residual, recorded there as a lead and carried when that entry closed)
+**Category:** Lead (Currency System — plan rendering)
+**Severity:** unrated — a lead, not reproduced; `## BL-284:` recorded it as one rather than as a defect
+**Status:** Open
+
+**What.** In `scripts/lib/plan-staging.sh` on `c48b0caf`, `_soif_plan_recover_and_render` recovers PLATFORM from
+`tool-preferences.context.platform`, then `CLAUDE.md`, then `""`; its LANGUAGE chain has an `intake-progress.language`
+rung between those two, and PLATFORM has none. On an adopted project neither of PLATFORM's two sources may exist
+(`## BL-284:` arm 1), so `--plan` may render with an empty platform.
+
+**Direction.** Reproduce on an adopted fixture first; if it reproduces, add the rung as `# BL-284-CONTEXT-STATE` did
+for `has_context()`.
