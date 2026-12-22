@@ -528,11 +528,31 @@ _soif_plan_i11_diff() {                                           # BL-109-I11-P
   fi
 }
 
-# _soif_plan_payload_abort <id> <class> <verb> <path> — the HARD ERROR. Names the item,
-# its class, its verb and its path, says why, and points at the cause. stderr only: the
-# caller's stdout IS the UPDATE-PLAN, which is being abandoned.
+# _soif_plan_stale_row <proj> <fw> <path> — `## BL-395:` rc 0 iff <path> has a
+# currency.files{} row whose sha is not the file's on disk WHILE the disk is
+# byte-identical to the framework's copy: the stale row an earlier sync left, which
+# makes the freshness check derive a drift item whose diff is empty. Read-only.
+_soif_plan_stale_row() {
+  local proj="$1" fw="$2" path="$3" row="" disk=""
+  [ -n "$path" ] && [ "$path" != "-" ] || return 1
+  [ -f "$proj/$path" ] && [ -f "$fw/$path" ] || return 1
+  cmp -s "$proj/$path" "$fw/$path" || return 1
+  row="$(soif_currency_file_field "$proj/.claude/manifest.json" "$path" sha256 2>/dev/null)" || row=""
+  row="${row#\\}"   # BL-363-STORED-ROW
+  [ -n "$row" ] || return 1
+  disk="$(_soif_plan_sha "$proj/$path")" || return 1
+  [ "$row" != "$disk" ]
+}
+
+# _soif_plan_payload_abort <id> <class> <verb> <path> [<proj> <fw>] — the HARD ERROR.
+# Names the item, its class, its verb and its path, says why, and points at the cause.
+# stderr only: the caller's stdout IS the UPDATE-PLAN, which is being abandoned. Given
+# the project and framework roots, it first checks for `## BL-395:`'s stale row, the
+# one known state that produces this abort, and names it and its repair instead of a
+# missing diff arm (`# BL-395-PLAN-CAUSE`).
 _soif_plan_payload_abort() {                                      # BL-109-I11-PAYLOAD
-  local id="$1" class="$2" verb="$3" path="$4"
+  local id="$1" class="$2" verb="$3" path="$4" proj="${5:-}" fw="${6:-}" stale=0
+  if [ -n "$proj" ] && [ -n "$fw" ] && _soif_plan_stale_row "$proj" "$fw" "$path"; then stale=1; fi   # BL-395-PLAN-CAUSE
   {
     printf 'plan: ABORT — I11 item produced an EMPTY full diff.\n'
     printf 'plan:   item:  %s\n' "$id"
@@ -546,9 +566,19 @@ _soif_plan_payload_abort() {                                      # BL-109-I11-P
     printf 'plan: a change the operator cannot see — worse than diffstat-only, because it\n'
     printf 'plan: LOOKS satisfied. Refusing to emit the plan (fail closed).\n'
     printf 'plan:\n'
-    printf 'plan: Cause: no arm of _soif_plan_unified_diff / _soif_plan_hook_full_diff\n'
-    printf "plan: produces a payload for verb '%s' on class '%s'. Add the arm — do not\n" "$verb" "$class"
-    printf 'plan: silence this guard (# BL-109-I11-PAYLOAD).\n'
+    if [ "$stale" = 1 ]; then
+      printf "plan: Cause: a stale currency.files{} row. .claude/manifest.json's row for %s\n" "$path"
+      printf 'plan: names other bytes, but the file already holds the framework'"'"'s copy, so there\n'
+      printf 'plan: is nothing to diff. An earlier sync left the row behind (BL-395). Repair it\n'
+      printf 'plan: from this project folder with the framework checkout'"'"'s own copy (the project'"'"'s\n'
+      printf 'plan: scripts/ copy refuses to sync):\n'
+      printf 'plan:   bash "%s/scripts/upgrade-project.sh" --sync-framework\n' "$fw"
+      printf 'plan: That rewrites the row to match the file; run --plan again afterwards.\n'
+    else
+      printf 'plan: Cause: no arm of _soif_plan_unified_diff / _soif_plan_hook_full_diff\n'
+      printf "plan: produces a payload for verb '%s' on class '%s'. Add the arm — do not\n" "$verb" "$class"
+      printf 'plan: silence this guard (# BL-109-I11-PAYLOAD).\n'
+    fi
   } >&2
 }
 
@@ -1161,7 +1191,7 @@ _soif_plan_emit_update_plan() {
     # the heading is the promise, so the promise is not made unless it can be kept.
     _soif_plan_i11_diff "$proj" "$fw" "$init" "$class" "$verb" "$path" "$id" > "$dtmp" 2>/dev/null
     if ! _soif_plan_diff_has_payload "$dtmp"; then                # BL-109-I11-PAYLOAD
-      _soif_plan_payload_abort "$id" "$class" "$verb" "$path"
+      _soif_plan_payload_abort "$id" "$class" "$verb" "$path" "$proj" "$fw"
       rm -f "$dtmp" 2>/dev/null || true
       return 1
     fi

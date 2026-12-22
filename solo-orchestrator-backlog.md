@@ -30030,8 +30030,8 @@ byte-identical, GREEN: dropping the empty-row test, and removing the arm.
 **Logged:** 2026-12-10 (`## BL-393:`'s confirmation review)
 **Category:** Defect (Currency System, existing projects)
 **Severity:** Medium — `--plan` cannot stage anything in an affected project, with a cause that points the wrong way
-**Status:** Open — R1 repair on branch `fix/bl395-stale-row-repair` (Fix section below); the `--plan` message is not
-changed.
+**Status:** Closed — the R1 repair shipped 2026-12-17 (PR #556, commit `61f9064a`, merge `f90a9412`); the `--plan`
+cause (Karl's CC1, `# BL-395-PLAN-CAUSE`) ships in the pull request after it.
 
 **What.** Before `## BL-393:`, `--sync-framework` refreshed shipped scripts without updating their `currency.files{}`
 rows. A project that synced a changed enforcement script after its currency birth (for example
@@ -30077,9 +30077,19 @@ row-exists select (R3), the row-differs select (R1, R2, R3), or the disk-is-fram
 (R4); the writer call (R1, R5); the call site (R1, R4, R5); the repair's own failure flag and its arm of the exit
 check (R7 both).
 
+**The `--plan` cause (Karl's CC1, 2026-12-17).** A project that runs `--plan` before its first sync after the repair
+still meets the abort. `_soif_plan_payload_abort` now receives the project and framework roots and checks
+`_soif_plan_stale_row` first (`# BL-395-PLAN-CAUSE`): the path has a row, the row's sha (one leading `\` stripped) is
+not the disk's, and the disk is byte-identical to the framework's copy. In that state the cause names the stale row
+and the repair: from the project folder, `bash "<framework>/scripts/upgrade-project.sh" --sync-framework` with the
+framework checkout's path filled in (the project's own `scripts/` copy refuses to sync), then `--plan` again; in every
+other state it keeps the missing-diff-arm cause. R1 asserts the new cause on its first `--plan` (red on `f90a9412`'s
+`plan-staging.sh`, which printed `Cause: no arm of …`) and then repairs the row by running the printed command as
+printed, from the project folder; R8 pins the original cause with no roots given, with the row
+equal to the disk, and with the disk not the framework's copy (a mutation making the row-vs-disk test always true
+turns it red).
+
 **Residuals.**
-- `--plan` run before any sync still aborts with the misleading cause (`_soif_plan_payload_abort` names a missing diff
-  arm). The repair heals the state on the next sync; the message is unchanged.
 - Shipped scripts only: stale rows on reference docs, skills and templates are not repaired; widening it needs a ruling
   on what "the copy this sync installs" is for a doc.
 - When upstream changes the script in the same sync that first meets the stale row, the disk no longer equals the
@@ -30168,6 +30178,12 @@ refit, not four moves.
 `--backfill-only` and on a tier change) is likely to add cases to the same sync suites. Put them in a new suite file,
 which lands in `rest` (447.6 s mean, 519.9 s worst in this fit), or re-measure `adopt-c` and `lint-scan` on that
 branch's own run before merging.
+
+**Since the re-pin.** PR #554's own run 49922412637: every leg at or under 567 s (`ledger`; `adopt-c` 470 s). PR #555's
+run 50128852281: slowest `commit-hooks` 563 s, `rest` 367 s. PR #556's run 50218543159: `rest` 578 s, 2 s over the
+line, with its 191 suites spanning 551 s. The one new `rest` suite, `tests/test-bl395-stale-row-repair.sh`, took 37.1 s;
+the 190 suites both runs share went from 341.2 s to 513.7 s (`tests/test-bl398-backup-other-writers.sh` 14.8 s, then
+19.0 s), so most of the rise is runner speed. The 720 s cap held; watch `rest` on the next runs before any move.
 
 ## BL-398: upgrade paths other than `--sync-framework` replace an edited framework script with no backup, and two doc backups overwrite each other on the same day
 
