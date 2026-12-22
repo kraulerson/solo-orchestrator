@@ -34,6 +34,11 @@
 #    script's own block splitter all resolve ambiguously. See the
 #    `# BL-207-HEADER-UNIQUENESS` arm below for the decisions.
 #
+# 4. Open-family entry without `**Logged:**` or `**Severity:**` (BL-093).
+#    An entry whose first status reads "Open…" (DEFERRED and
+#    OPPORTUNISTIC included) must carry both fields at the start of a
+#    line. See the `# BL-093-OPEN-FIELDS` arm below for the decisions.
+#
 # DELIBERATE SCOPE
 #   • Targets ONLY solo-orchestrator-backlog.md (the canonical backlog).
 #     Other docs (Reports/, docs/) can mention BL-NNN in prose without
@@ -501,6 +506,86 @@ done <<< "$HEADER_SCAN"
 
 if [ "$HEADER_DUPES" -eq 0 ]; then
   LIST_ROWS="${LIST_ROWS}PASS\theader-uniqueness\t-\t${HEADER_TOTAL} BL header(s), all unique\n"
+fi
+
+# ── Step 5: every Open-family entry carries Logged and Severity ────
+# BL-093-OPEN-FIELDS
+#
+# An Open entry with no **Logged:** cannot be aged and one with no
+# **Severity:** cannot be ranked; the assessment of 2026-12-14 found 41
+# open entries without a Severity. Structural on the file, so it runs in
+# both modes, like Steps 3 and 4. Pinned by T26..T39 in
+# tests/test-lint-backlog-references.sh.
+#
+# THE DECISIONS, from the population measured on c48b0caf (131 Open-
+# family entries): 0 carried either field mid-line, 3 indented their
+# Severity by one space (BL-245..247), and 2 carried their STATUS
+# mid-line (BL-276, BL-284, since closed).
+#   • Scope: `## BL-NNN:` and `## code-*:` entries (T34). A block ends at
+#     the next `## ` header or a `---` line, as in Step 3.
+#   • Open family: the block's FIRST `**Status:**`, wherever it sits on
+#     its line, reads "Open…" — DEFERRED and OPPORTUNISTIC included (T27,
+#     T28). Reading only line-start statuses skipped BL-276 and BL-284
+#     (T31). The first one, not the last: a preserved original block
+#     further down carries its own status.
+#   • Fields: each must START a line, indentation allowed (T28); a field
+#     mid-line does not count (T29), so the line-start grep finds every
+#     one. Closed, Parked, Won't Fix and Resolved entries are out (T30).
+OPEN_FIELD_SCAN=$(awk '
+  function flush() {
+    if (id == "") return
+    st = status
+    sub(/^.*\*\*Status:\*\*[ \t]*/, "", st)
+    if (status != "" && st ~ /^Open/) {
+      nopen = nopen + 1
+      if (!has_logged) printf "MISSING\t%s\tLogged\n", id
+      if (!has_sev) printf "MISSING\t%s\tSeverity\n", id
+    }
+  }
+  /^## / {
+    flush()
+    id = ""; status = ""; has_logged = 0; has_sev = 0
+    if (match($0, /^## (BL-[0-9]+[a-z]?|code-[^:]*):/)) id = substr($0, 4, RLENGTH - 4)
+    next
+  }
+  /^---[[:space:]]*$/ { flush(); id = ""; next }
+  id != "" {
+    if (status == "" && index($0, "**Status:**") > 0) status = $0
+    if ($0 ~ /^[ \t]*\*\*Logged:\*\*[ \t]*[^ \t]/) has_logged = 1
+    if ($0 ~ /^[ \t]*\*\*Severity:\*\*[ \t]*[^ \t]/) has_sev = 1
+  }
+  END { flush(); printf "TOTAL\t%d\n", nopen + 0 }
+' "$BACKLOG")
+# A field with no value does not count (T36). A scan that could not run is a
+# violation, never a pass: awk failing, or its output missing the TOTAL line
+# its END block always prints (T38).
+OPEN_SCAN_RC=$?
+OPEN_SCAN_HAS_TOTAL=0
+case "$OPEN_FIELD_SCAN" in "TOTAL"$'\t'*|*$'\n'"TOTAL"$'\t'*) OPEN_SCAN_HAS_TOTAL=1 ;; esac
+if [ "$OPEN_SCAN_RC" -ne 0 ] || [ "$OPEN_SCAN_HAS_TOTAL" -ne 1 ]; then   # BL-093-OPEN-SCAN-RAN
+  echo "lint-backlog-references: the Open-entry field scan of $BACKLOG did not run (awk rc $OPEN_SCAN_RC, no TOTAL line) — cannot tell whether Open entries carry Logged and Severity" >&2
+  VIOLATIONS=$((VIOLATIONS + 1))
+  LIST_ROWS="${LIST_ROWS}FAIL\topen-entry-fields\t-\tthe scan did not run\n"
+fi
+
+OPEN_TOTAL=0
+OPEN_MISSING=0
+while IFS=$'\t' read -r rec_kind rec_id rec_field; do
+  case "$rec_kind" in
+    TOTAL)
+      OPEN_TOTAL="$rec_id"
+      ;;
+    MISSING)
+      echo "lint-backlog-references: ${rec_id} is in the Open family but carries no line-start **${rec_field}:** field (add it at the start of a line in the entry's head; use '**Severity:** unrated -- <why>' when the entry gives no basis for a rating)" >&2
+      VIOLATIONS=$((VIOLATIONS + 1))
+      OPEN_MISSING=$((OPEN_MISSING + 1))
+      LIST_ROWS="${LIST_ROWS}FAIL\topen-entry-fields\t${rec_id}\tno line-start ${rec_field} field\n"
+      ;;
+  esac
+done <<< "$OPEN_FIELD_SCAN"
+
+if [ "$OPEN_MISSING" -eq 0 ]; then
+  LIST_ROWS="${LIST_ROWS}PASS\topen-entry-fields\t-\t${OPEN_TOTAL} Open-family entry/entries, each with line-start Logged and Severity\n"
 fi
 
 if [ "$LIST_MODE" -eq 1 ]; then

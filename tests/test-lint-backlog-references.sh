@@ -183,6 +183,8 @@ echo "=== T6: entry marked Open (no citation required) → exit 0 ==="
 setup
 write_backlog '## BL-007: still open
 
+**Logged:** 2026-01-01
+**Severity:** Low — fixture
 **Status:** Open
 
 Body without any citation — that is fine because the entry is open.
@@ -419,6 +421,8 @@ echo "=== T15: unique headers + prose mentions + indented lookalike → exit 0 =
 setup
 write_backlog '## BL-001: first entry
 
+**Logged:** 2026-01-01
+**Severity:** Low — fixture
 **Status:** Open
 
 Cross-references BL-001, BL-001 and BL-002 in prose. A sample header,
@@ -428,6 +432,8 @@ indented so it is body text rather than a real entry header:
 
 ## BL-002: second entry
 
+**Logged:** 2026-01-01
+**Severity:** Low — fixture
 **Status:** Open
 
 Body.
@@ -554,12 +560,16 @@ echo "=== T19: --list renders the header-uniqueness verdict for review ==="
 setup
 write_backlog '## BL-001: first
 
+**Logged:** 2026-01-01
+**Severity:** Low — fixture
 **Status:** Open
 
 Body.
 
 ## BL-002: second
 
+**Logged:** 2026-01-01
+**Severity:** Low — fixture
 **Status:** Open
 
 Body.
@@ -790,6 +800,326 @@ if [ $rc -eq 0 ] \
   pass "T25: --list renders the absent-backlog PASS row"
 else
   fail_ "T25" "expected exit 0 + a rendered absent-backlog row; rc=$rc; output:\n$out"
+fi
+teardown
+
+# ════════════════════════════════════════════════════════════════════
+# BL-093 — every Open-family entry carries `**Logged:**` and `**Severity:**`
+# (`# BL-093-OPEN-FIELDS` in the lint; Step 5).
+#
+# The Open family is any entry whose FIRST `**Status:**` reads "Open…"
+# (DEFERRED and OPPORTUNISTIC variants included), wherever that first
+# status sits on its line — BL-276 and BL-284 carried theirs mid-line
+# until 2026-12-22 (T31). The two fields must each start a line,
+# indentation allowed (BL-243..247 indent theirs by one space, T28); a
+# field mid-line does not count (T29). `## code-*-N:` entries are in
+# scope too (T34). Closed, Parked and Won't Fix entries are not (T30).
+#
+# T14, T16, T17, T18 and T20 above keep Open fixtures with neither field
+# on purpose: their assertions name line numbers, which adding the two
+# fields would shift. They still discriminate — each greps its own
+# duplicate-header diagnostic, not only the exit code.
+# ════════════════════════════════════════════════════════════════════
+echo ""
+echo "=== T26: BL-093 — an Open entry with no **Logged:** → exit 1 naming the field ==="
+setup
+write_backlog '## BL-010: open, no logged date
+
+**Severity:** Low — fixture
+**Status:** Open
+
+Body.
+'
+out=$(run_lint); rc=$?
+if [ $rc -eq 1 ] \
+   && echo "$out" | grep -qF "BL-010 is in the Open family but carries no line-start **Logged:** field" \
+   && ! echo "$out" | grep -qF "no line-start **Severity:** field"; then
+  pass "T26: a missing Logged field is flagged, and only that field"
+else
+  fail_ "T26" "expected exit 1 + the Logged diagnostic and no Severity diagnostic; rc=$rc; output:\n$out"
+fi
+teardown
+
+echo ""
+echo "=== T27: BL-093 — an Open — DEFERRED entry with no **Severity:** → exit 1 naming the field ==="
+setup
+write_backlog '## BL-011: deferred, no severity
+
+**Logged:** 2026-01-01
+**Status:** Open — DEFERRED (decided 2026-01-02)
+
+Body.
+'
+out=$(run_lint); rc=$?
+if [ $rc -eq 1 ] \
+   && echo "$out" | grep -qF "BL-011 is in the Open family but carries no line-start **Severity:** field" \
+   && ! echo "$out" | grep -qF "no line-start **Logged:** field"; then
+  pass "T27: a DEFERRED entry is in the Open family; a missing Severity is flagged"
+else
+  fail_ "T27" "expected exit 1 + the Severity diagnostic and no Logged diagnostic; rc=$rc; output:\n$out"
+fi
+teardown
+
+echo ""
+echo "=== T28: BL-093 — both fields at line start, indented or not, every Open variant → exit 0 ==="
+setup
+write_backlog '## BL-012: plain open
+
+**Logged:** 2026-01-01
+**Category:** Fixture
+**Severity:** Medium — fixture
+**Status:** Open
+
+Body.
+
+## BL-013: indented fields, as BL-243..247 carry them
+
+ **Status:** Open
+ **Logged:** 2026-01-01
+ **Severity:** Low (fixture)
+
+Body.
+
+## BL-014: opportunistic
+
+**Logged:** 2026-01-01
+**Severity:** unrated — fixture gives no basis
+**Status:** Open — demoted to OPPORTUNISTIC
+
+Body.
+'
+out=$(run_lint); rc=$?
+if [ $rc -eq 0 ]; then
+  pass "T28: line-start fields pass, with or without indentation, on every Open variant"
+else
+  fail_ "T28" "expected exit 0; rc=$rc; output:\n$out"
+fi
+teardown
+
+echo ""
+echo "=== T29: BL-093 — fields present only MID-LINE do not count → exit 1 ==="
+setup
+write_backlog '## BL-015: fields buried in prose
+
+**Status:** Open
+
+Found by a review. **Logged:** 2026-01-01 and **Severity:** High, both mid-line.
+'
+out=$(run_lint); rc=$?
+if [ $rc -eq 1 ] \
+   && echo "$out" | grep -qF "BL-015 is in the Open family but carries no line-start **Logged:** field" \
+   && echo "$out" | grep -qF "BL-015 is in the Open family but carries no line-start **Severity:** field"; then
+  pass "T29: mid-line fields are not accepted"
+else
+  fail_ "T29" "expected exit 1 + both diagnostics for BL-015; rc=$rc; output:\n$out"
+fi
+teardown
+
+echo ""
+echo "=== T30: BL-093 — Closed, Parked and Won't Fix entries need neither field → exit 0 ==="
+setup
+write_backlog "## BL-016: closed
+
+**Status:** Closed — shipped 2026-01-02 (PR #42)
+
+Body.
+
+## BL-017: parked
+
+**Status:** Parked (2026-01-03) — nobody decided
+
+Body.
+
+## BL-018: declined
+
+**Status:** Won't Fix (2026-01-04, decision)
+
+Body.
+"
+out=$(run_lint); rc=$?
+if [ $rc -eq 0 ]; then
+  pass "T30: the arm reads only Open-family entries"
+else
+  fail_ "T30" "expected exit 0; rc=$rc; output:\n$out"
+fi
+teardown
+
+echo ""
+echo "=== T31: BL-093 — a status MID-LINE still puts the entry in the Open family → exit 1 ==="
+# BL-276's shape until 2026-12-22: the status sat at the end of the Logged
+# line. A line-start-only status reader would read no status at all and
+# skip the entry.
+setup
+write_backlog '## BL-019: status at the end of the logged line
+
+**Logged:** 2026-01-01, found by a harness. **Status:** Open — fix built on a branch
+**Category:** Fixture
+
+Body.
+'
+out=$(run_lint); rc=$?
+if [ $rc -eq 1 ] \
+   && echo "$out" | grep -qF "BL-019 is in the Open family but carries no line-start **Severity:** field"; then
+  pass "T31: a mid-line Open status is read"
+else
+  fail_ "T31" "expected exit 1 + the Severity diagnostic for BL-019; rc=$rc; output:\n$out"
+fi
+teardown
+
+echo ""
+echo "=== T32: BL-093 — --pre-commit-mode also runs the field arm → exit 1 ==="
+setup
+write_backlog '## BL-020: open, no fields
+
+**Status:** Open
+
+Body.
+'
+out=$( cd "$PROJ" && bash scripts/lint-backlog-references.sh --pre-commit-mode \
+        --message "chore: unrelated change" 2>&1 ); rc=$?
+if [ $rc -eq 1 ] && echo "$out" | grep -qF "BL-020 is in the Open family but carries no line-start **Logged:** field"; then
+  pass "T32: --pre-commit-mode runs the Open-entry field arm"
+else
+  fail_ "T32" "expected exit 1 + the Logged diagnostic; rc=$rc; output:\n$out"
+fi
+teardown
+
+echo ""
+echo "=== T33: BL-093 — --list renders the field arm's verdict with its count ==="
+setup
+write_backlog '## BL-021: first
+
+**Logged:** 2026-01-01
+**Severity:** Low — fixture
+**Status:** Open
+
+## BL-022: second, closed
+
+**Status:** Closed — shipped 2026-01-02 (PR #42)
+'
+out=$( cd "$PROJ" && bash scripts/lint-backlog-references.sh --base base --list 2>&1 ); rc=$?
+if [ $rc -eq 0 ] && echo "$out" | grep -qF "open-entry-fields" \
+   && echo "$out" | grep -qF "1 Open-family entry/entries, each with line-start Logged and Severity"; then
+  pass "T33: --list shows the field arm's PASS row with the Open-family count"
+else
+  fail_ "T33" "expected exit 0 + an open-entry-fields row with count 1; rc=$rc; output:\n$out"
+fi
+teardown
+
+echo ""
+echo "=== T34: BL-093 — a '## code-*-N:' Open entry is in scope → exit 1 ==="
+setup
+write_backlog '## code-check-gates-9: legacy header form
+
+**Logged:** 2026-01-01
+**Status:** Open
+
+Body.
+'
+out=$(run_lint); rc=$?
+if [ $rc -eq 1 ] \
+   && echo "$out" | grep -qF "code-check-gates-9 is in the Open family but carries no line-start **Severity:** field"; then
+  pass "T34: code-* entries get the same check"
+else
+  fail_ "T34" "expected exit 1 + the Severity diagnostic for code-check-gates-9; rc=$rc; output:\n$out"
+fi
+teardown
+
+echo ""
+echo "=== T35: BL-093 — the FIRST status decides; a preserved original Open status below it does not → exit 0 ==="
+# BL-055's shape: a Closed entry keeping its pre-close text, own status
+# line included, for the audit trail.
+setup
+write_backlog '## BL-023: closed, with its original entry kept
+
+**Status:** Closed — shipped 2026-01-02 (PR #42)
+
+Original entry (pre-close, kept for audit trail):
+
+**Status:** Open
+
+Body.
+'
+out=$(run_lint); rc=$?
+if [ $rc -eq 0 ]; then
+  pass "T35: a preserved Open status under a Closed one does not put the entry in the Open family"
+else
+  fail_ "T35" "expected exit 0; rc=$rc; output:\n$out"
+fi
+teardown
+
+echo ""
+echo "=== T36: BL-093 — a field with no value does not count → exit 1 ==="
+setup
+write_backlog '## BL-024: empty severity
+**Logged:** 2026-01-01
+**Severity:**
+**Status:** Open
+'
+out=$(run_lint); rc=$?
+if [ $rc -eq 1 ] && echo "$out" | grep -qF "BL-024 is in the Open family but carries no line-start **Severity:** field"; then
+  pass "T36: an empty **Severity:** is a missing Severity"
+else
+  fail_ "T36" "expected exit 1 + the Severity diagnostic for BL-024; rc=$rc; output:\n$out"
+fi
+teardown
+
+echo ""
+echo "=== T37: BL-093 — a '---' line ends the entry; a field after it is not the entry's → exit 1 ==="
+setup
+write_backlog '## BL-025: open, its Severity only below the rule
+**Logged:** 2026-01-01
+**Status:** Open
+
+---
+
+**Severity:** High
+'
+out=$(run_lint); rc=$?
+if [ $rc -eq 1 ] && echo "$out" | grep -qF "BL-025 is in the Open family but carries no line-start **Severity:** field"; then
+  pass "T37: a field below a '---' rule does not belong to the entry above it"
+else
+  fail_ "T37" "expected exit 1 + the Severity diagnostic for BL-025; rc=$rc; output:\n$out"
+fi
+teardown
+
+echo ""
+echo "=== T38: BL-093 — a status that merely MENTIONS Open is not the Open family → exit 0 ==="
+setup
+write_backlog '## BL-026: closed, the word Open later on its status line
+**Status:** Closed — was Open until 2026-01-02 (PR #42)
+'
+out=$(run_lint); rc=$?
+if [ $rc -eq 0 ]; then
+  pass "T38: only a status that STARTS with Open puts an entry in the Open family"
+else
+  fail_ "T38" "expected exit 0; rc=$rc; output:\n$out"
+fi
+teardown
+
+echo ""
+echo "=== T39: BL-093 — a field scan that cannot run is a violation, not a pass → exit 1 ==="
+# A stub awk that fails only for this arm's program (it alone tracks has_logged)
+# and runs the real awk for every other step of the lint.
+setup
+write_backlog '## BL-027: fine
+**Logged:** 2026-01-01
+**Severity:** Low
+**Status:** Open
+'
+mkdir -p "$TMP/bin"
+real_awk="$(command -v awk)"
+cat > "$TMP/bin/awk" <<STUB
+#!/bin/bash
+case "\$*" in *has_logged*) echo "stub awk: refusing the field scan" >&2; exit 2 ;; esac
+exec "$real_awk" "\$@"
+STUB
+chmod +x "$TMP/bin/awk"
+out=$( cd "$PROJ" && PATH="$TMP/bin:$PATH" bash scripts/lint-backlog-references.sh --base base 2>&1 ); rc=$?
+if [ $rc -eq 1 ] && echo "$out" | grep -qF "the Open-entry field scan of" && echo "$out" | grep -qF "did not run"; then
+  pass "T39: a field scan that did not run fails the lint"
+else
+  fail_ "T39" "expected exit 1 + the scan-did-not-run diagnostic; rc=$rc; output:\n$out"
 fi
 teardown
 
