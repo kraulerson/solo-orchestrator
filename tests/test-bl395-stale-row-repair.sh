@@ -139,7 +139,7 @@ copy() { cp -Rp "$BORN" "$1"; }
 
 # ── R1 ───────────────────────────────────────────────────────────────────────
 case_r1() {
-  local T="" P="" ok=1; T="$(newtmp)"; P="$T/p"
+  local T="" P="" ok=1 cmd=""; T="$(newtmp)"; P="$T/p"
   copy "$P" || { fail_ "R1" "fixture"; return; }
   cp "$P/.claude/manifest.json" "$T/m0"
   cmp -s "$FW/$GATE" "$P/$GATE" || { fail_ "R1" "fixture: $GATE is not the framework's copy"; return; }
@@ -149,7 +149,17 @@ case_r1() {
   { [ "$RC" = 1 ] && printf '%s\n' "$OUT" | _gq -F 'I11 item produced an EMPTY full diff' \
       && printf '%s\n' "$OUT" | _gq -F "fw-drift:$GATE"; } \
     || { ok=0; echo "    fixture: --plan did not abort on the stale row (rc=$RC): $(tail4)"; }
-  upg "$P" --sync-framework
+  # Karl's CC1: the abort names the stale row and its repair, not a missing diff arm
+  # (`# BL-395-PLAN-CAUSE`). The repair is the command the message prints, run as
+  # printed from the project folder, so a command that would be refused fails here.
+  { printf '%s\n' "$OUT" | _gq -F "Cause: a stale currency.files{} row. .claude/manifest.json's row for $GATE" \
+      && ! printf '%s\n' "$OUT" | _gq -F 'Cause: no arm of'; } \
+    || { ok=0; echo "    the abort does not name the stale row: $(printf '%s\n' "$OUT" | command grep -F 'Cause' | head -2 | tr '\n' ' ')"; }
+  cmd="$(printf '%s\n' "$OUT" | sed -n 's/^plan:   \(bash ".*\/scripts\/upgrade-project\.sh" --sync-framework\)$/\1/p' | head -1)"
+  [ -n "$cmd" ] || { ok=0; echo "    the abort prints no framework-copy --sync-framework command: $(printf '%s\n' "$OUT" | command grep -F 'sync-framework' | head -2 | tr '\n' ' ')"; }
+  RC=0
+  OUT="$( cd "$P" && env -u GITHUB_BASE_REF HOME="$P/.home" CDF_HOME="$P/.no-such-cdf" SOIF_NONINTERACTIVE=1 SOIF_FRESHNESS_FETCH=0 \
+      bash -c "${cmd:-false}" </dev/null 2>&1 )" || RC=$?
   [ "$RC" = 0 ] || { ok=0; echo "    sync rc=$RC: $(tail4)"; }
   [ "$(_row_sha "$P" "$GATE")" = "$(_sha "$P/$GATE")" ] || { ok=0; echo "    $GATE row is $(_row_sha "$P" "$GATE"), not the disk's sha"; }
   cmp -s "$T/m0" "$P/.claude/manifest.json" \
@@ -277,7 +287,25 @@ case_r7() {
     || fail_ "R7" "see above"
 }
 
-ONLY="${BL395_ONLY:-r1 r2 r3 r4 r5 r6 r7}"
+# ── R8 ───────────────────────────────────────────────────────────────────────
+# The abort keeps its original cause for every other state: with no roots given,
+# with a row equal to the disk, and with a disk that is not the framework's copy.
+case_r8() {
+  local T="" P="" ok=1 out=""; T="$(newtmp)"; P="$T/p"
+  copy "$P" || { fail_ "R8" "fixture"; return; }
+  _abort() { ( . "$FW/scripts/lib/plan-staging.sh" && _soif_plan_payload_abort "fw-drift:$GATE" M update "$GATE" "$@" ) 2>&1; }
+  out="$(_abort)"
+  printf '%s\n' "$out" | _gq -F 'Cause: no arm of' || { ok=0; echo "    no roots: the original cause is gone: $(printf '%s\n' "$out" | command grep -F Cause)"; }
+  out="$(_abort "$P" "$FW")"
+  printf '%s\n' "$out" | _gq -F 'Cause: no arm of' || { ok=0; echo "    row == disk: reported as stale: $(printf '%s\n' "$out" | command grep -F Cause)"; }
+  printf '\n# owner edit (BL-395 R8)\n' >> "$P/$GATE"; _set_row "$P" "$GATE" "$OLD_SHA"
+  out="$(_abort "$P" "$FW")"
+  printf '%s\n' "$out" | _gq -F 'Cause: no arm of' || { ok=0; echo "    disk != framework: reported as stale: $(printf '%s\n' "$out" | command grep -F Cause)"; }
+  [ "$ok" = 1 ] && pass "R8: the --plan abort keeps its original cause when the row matches the disk, the disk is not the framework's copy, or no roots are given" \
+    || fail_ "R8" "see above"
+}
+
+ONLY="${BL395_ONLY:-r1 r2 r3 r4 r5 r6 r7 r8}"
 for c in $ONLY; do "case_$c"; done
 
 echo ""
