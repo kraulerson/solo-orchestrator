@@ -401,8 +401,8 @@ check_prerequisites() {
   else
     # `## BL-403:` (Karl's ruling CJ1, 2026-12-22): jq is REQUIRED here as it is in the
     # non-interactive run, which refuses without it. Before this, a missing jq only warned,
-    # and the hook roster (`# BL-296-ROSTER-UNCONDITIONAL`, behind `command -v jq`) was then
-    # skipped in silence: a project with no Solo hooks that still said "Setup Complete".
+    # and the hook roster (soif_register_hook_roster in create_project, behind `command -v jq`)
+    # was then skipped in silence: a project with no Solo hooks that still said "Setup Complete".
     print_fail "jq not found (required by Solo Orchestrator's hook registration and by Development Guardrails for Claude Code)"  # lint-fail-emit-exit-status: allow check_prerequisites accumulator pattern — missing tools are collected into missing_required[] and a single `exit 1` at the function tail fires only when at least one required tool is absent; the interactive install path may install the tool before that check, in which case the [FAIL] line is a status diagnostic only.
     if [ "$interactive" = true ]; then
       if [ "$os_type" = "Darwin" ] && command -v brew &>/dev/null; then
