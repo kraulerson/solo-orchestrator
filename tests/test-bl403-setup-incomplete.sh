@@ -19,9 +19,14 @@
 # G1r  the clone failure's printed recipe, run as printed (bash -c, from the
 #      project folder): the Guardrails hooks are in, and every Solo manifest key
 #      is back beside the installer's (the installer rewrites the manifest)
+# G1k  the recipe re-run after a half-finished attempt (a saved copy exists and
+#      the manifest was already rewritten): the saved copy is kept, not
+#      overwritten, so Solo's keys still come back
 # G2r  the same for the install failure, once its cause is fixed
 # G1 and G3 also assert the summary does NOT print the host-setup advice
-# (scripts/check-gate.sh --repair): only a host failure gets it.
+# (scripts/check-gate.sh --repair): only a host failure gets it. G1 also
+# asserts the installer line reads /dev/null and the remedy says to commit;
+# G3 that the receipt names all 13 roster scripts it did not find.
 #
 # THIS FILE RUNS init.sh, so it lives in the full lane only (CLAUDE.md's
 # membership rule).
@@ -199,6 +204,8 @@ run_init g1
 if [ "$INIT_RC" -ne 0 ] && incomplete_banner g1 && ! complete_banner g1 \
    && sgrep g1 -q 'Development Guardrails clone' \
    && rgrep g1 -qF 'git clone https://github.com/kraulerson/claude-dev-framework.git "' \
+   && rgrep g1 -qE '/scripts/init\.sh" --profile web-app </dev/null$' \
+   && sgrep g1 -qF 'Then commit the files those lines changed under .claude/' \
    && ! sgrep g1 -qF 'scripts/check-gate.sh --repair' \
    && usable g1; then
   pass "G1: clone fails → Setup INCOMPLETE, rc=$INIT_RC, the summary names the clone and its remedy and not the host advice, the project is in place"
@@ -211,6 +218,26 @@ if [ "$RECIPE_RC" -eq 0 ] && restored g1; then
   pass "G1r: the clone remedy, run as printed, installs the Guardrails and every Solo manifest key is back"
 else
   fail_ "G1r" "recipe rc=$RECIPE_RC keys=$(jq -c 'keys' "$WORK/g1/proj/.claude/manifest.json" 2>/dev/null) recipe='$(recipe g1 | tr '\n' '|')' log: $(tail -3 "$WORK/g1/recipe.log" 2>/dev/null | tr '\n' '|')"
+fi
+
+# ── G1k: the recipe re-run after a half-finished attempt ─────────────────
+# An earlier attempt saved .claude/manifest.solo.json and then stopped after the
+# installer had rewritten .claude/manifest.json. Re-running the recipe must keep
+# that saved copy; copying the rewritten manifest over it would lose Solo's keys.
+run_init g1k
+k_p="$WORK/g1k/proj/.claude"
+if [ -f "$k_p/manifest.json" ] \
+   && jq '.bl403_saved_earlier = "kept"' "$k_p/manifest.json" > "$k_p/manifest.solo.json" \
+   && printf '{"frameworkVersion":"9.9.9-stub","profile":"web-app"}\n' > "$k_p/manifest.json"; then
+  run_recipe g1k
+  if [ "$RECIPE_RC" -eq 0 ] && restored g1k \
+     && [ "$(jq -r '.bl403_saved_earlier // empty' "$k_p/manifest.json")" = kept ]; then
+    pass "G1k: re-run after a half-finished attempt keeps the saved copy, and every Solo manifest key is back"
+  else
+    fail_ "G1k" "recipe rc=$RECIPE_RC keys=$(jq -c 'keys' "$k_p/manifest.json" 2>/dev/null) log: $(tail -3 "$WORK/g1k/recipe.log" 2>/dev/null | tr '\n' '|')"
+  fi
+else
+  fail_ "G1k" "fixture: could not stage the half-finished attempt; tail: $(logtail g1k)"
 fi
 
 # ── G2: the installer exits non-zero ─────────────────────────────────────
@@ -252,14 +279,26 @@ fi
 
 # ── G3: the roster does not register ─────────────────────────────────────
 run_init g3 badsettings
+# The receipt's [FAIL] line must name every roster script it did not find; with
+# "hooks": [] none registered, so all 13 (the names soif_register_hook_roster
+# registers) are listed. A shortened receipt list would name fewer.
+g3_missing="$(grep -F "did not all register in .claude/settings.json — missing:" "$WORK/g3/init.log" | head -1)"
+g3_absent=""
+for s in session-version-check.sh session-test-gate-check.sh session-freshness-check.sh \
+         session-intake-check.sh session-cadence-check.sh session-end-qdrant-reminder.sh \
+         pre-commit-gate.sh session-mcp-gate.sh track-tool-usage.sh bypass-detector.sh \
+         tldr-check.sh record-claude-commit.sh detect-out-of-band-commits.sh; do
+  case "$g3_missing" in *" $s"*) ;; *) g3_absent="$g3_absent $s" ;; esac
+done
 if [ "$INIT_RC" -ne 0 ] && incomplete_banner g3 && ! complete_banner g3 \
    && sgrep g3 -q 'Session hooks' \
    && sgrep g3 -q 'soif_register_hook_roster' \
    && ! sgrep g3 -qF 'scripts/check-gate.sh --repair' \
+   && [ -n "$g3_missing" ] && [ -z "$g3_absent" ] \
    && [ -f "$WORK/g3/proj/CLAUDE.md" ]; then
-  pass "G3: roster not registered → Setup INCOMPLETE, rc=$INIT_RC, the summary names the session hooks and the command"
+  pass "G3: roster not registered → Setup INCOMPLETE, rc=$INIT_RC, the summary names the session hooks and the command, the receipt names all 13 scripts"
 else
-  fail_ "G3" "rc=$INIT_RC summary='$(sgrep g3 -E '^ *[0-9]+\.' | tr '\n' '|')' tail: $(logtail g3)"
+  fail_ "G3" "rc=$INIT_RC not-named:${g3_absent:- none} summary='$(sgrep g3 -E '^ *[0-9]+\.' | tr '\n' '|')' tail: $(logtail g3)"
 fi
 
 # ── G4: control — good Guardrails ────────────────────────────────────────

@@ -30698,15 +30698,22 @@ the first line saves the working manifest to `.claude/manifest.solo.json` unless
 (`# BL-403-RECIPE-MERGE`). The working file, not the scaffold commit, so a key written after the commit (`check-gate.sh
 --backfill-host`, say) survives; kept-if-present, so a re-run after a half-finished attempt cannot save an
 already-rewritten manifest. The overwrite itself is the Guardrails' defect, reported to that repository's session the
-same day; when its installer merges, the recipe's first and last lines can go.
+same day; when its installer merges, the recipe's first and last lines can go. The installer line reads `</dev/null`
+(`# BL-403-RECIPE-NO-TTY`): given a terminal the 4.6.0 installer asks questions, and in a shell that feeds a pasted
+block to it line by line its `read` would swallow the merge line. The remedy ends by telling the operator to commit what
+the lines changed under `.claude/` and that `.claude-backup/` can go (`# BL-403-RECIPE-COMMIT`), which a completed init
+does itself (PR #559 review round 1, R1-2 and R1-3).
 
-New suite `tests/test-bl403-setup-incomplete.sh`, 9 cases (G6 below): G1 clone fails, G2 installer fails, G2b no manifest, G3 roster
-incomplete, G4 and G5 controls ("Setup Complete" with a working Guardrails, and with `verify-install.sh` reporting only
+New suite `tests/test-bl403-setup-incomplete.sh`, 10 cases (G6 below): G1 clone fails, G2 installer fails, G2b no manifest, G3 roster
+incomplete (and the receipt names all 13 roster scripts), G1k a re-run after a half-finished attempt keeps the saved
+copy, G4 and G5 controls ("Setup Complete" with a working Guardrails, and with `verify-install.sh` reporting only
 manual issues), and G1r and G2r, which run the printed recipe as printed from the project folder and assert the
 Guardrails hooks, Solo's hook roster still beside them, every Solo manifest key, the installer's own keys winning
 (G2r's committed manifest carries the failed installer's `frameworkVersion`), and in G2r a key written after the
 commit. Red on `4bab4034`; mutation proofs for each recorded failure, the summary branch, the recipe's merge line, its
-merge order, saving from the commit instead of the working file, and `|| true` → `record_init_failure` (G4, G5). The
+merge order, saving from the commit instead of the working file, and `|| true` → `record_init_failure` (G4, G5); after
+review round 1, for a shortened receipt list (G3), an unguarded save (G1k), and the `</dev/null` and commit sentence
+dropped from the remedy (G1). The
 suite invokes `init.sh`, so it is in the full lane only (`unit-lane-exempt:init-sh-invoker`) until WP2 brings an init
 job to the pull-request lane (`## BL-402:`).
 

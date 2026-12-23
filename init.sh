@@ -152,10 +152,10 @@ soif_sibling_anchor() {
 #     inside that function feeds `return 1`, which the outer caller
 #     records via `record_init_failure`).
 #   • `## BL-403:` (b): the Development Guardrails clone, their install
-#     (non-zero exit, or no manifest), and the Solo hook roster's receipt
-#     (`# BL-403-REC-CLONE`, `# BL-403-REC-INSTALL`, `# BL-403-REC-MANIFEST`,
-#     `# BL-403-REC-ROSTER`). NOT verify-install.sh's exit: its manual
-#     issues include optional tools a fresh machine lacks.
+#     (non-zero exit, or no manifest), and the Solo hook roster's receipt,
+#     each a record_init_failure call in create_project. NOT
+#     verify-install.sh's exit: its manual issues include optional tools a
+#     fresh machine lacks.
 #   • print_init_failures_summary prints a "Setup INCOMPLETE" banner
 #     with a re-listing of every tracked failure when INIT_FAILURES is
 #     non-empty.
@@ -185,7 +185,12 @@ record_init_failure() {
 # underneath the installer's (its keys win where both have one). The saved copy
 # is the working file, not the commit: a key written after the scaffold commit
 # (`check-gate.sh --backfill-host`, say) survives. Drop the first and last lines
-# when the installer merges instead (fix sent upstream). Paths are quoted.
+# when the installer merges instead (fix sent upstream). Paths are quoted. The
+# installer line reads from /dev/null: given a terminal, the installer asks
+# questions, and in a shell that feeds a pasted block to it line by line its
+# `read` would swallow the merge line. A completed init commits the Guardrails
+# files and removes .claude-backup/; the recipe cannot, so the remedy's closing
+# sentence says so.
 _bl403_guardrails_recipe() {
   local clone="$1" profile="$2" with_clone="${3:-}" nl='
 '
@@ -194,9 +199,10 @@ _bl403_guardrails_recipe() {
   if [ -n "$with_clone" ]; then
     r="$r$nl      git clone https://github.com/kraulerson/claude-dev-framework.git \"$clone\""
   fi
-  r="$r$nl      bash \"$clone/scripts/init.sh\" --profile $profile"
+  r="$r$nl      bash \"$clone/scripts/init.sh\" --profile $profile </dev/null"   # BL-403-RECIPE-NO-TTY
   r="$r$nl      jq -s '.[0] + .[1]' \".claude/manifest.solo.json\" \".claude/manifest.json\" > \".claude/manifest.json.tmp\" && mv \".claude/manifest.json.tmp\" \".claude/manifest.json\" && rm \".claude/manifest.solo.json\""   # BL-403-RECIPE-MERGE
   r="$r$nl     The last line puts Solo Orchestrator's settings back, saved by the first: the Guardrails installer rewrites .claude/manifest.json and drops them (its own keys win where both have one)."
+  r="$r$nl     Then commit the files those lines changed under .claude/ (git status lists them); .claude-backup/, which git ignores, can be deleted."   # BL-403-RECIPE-COMMIT
   printf '%s' "$r"
 }
 
