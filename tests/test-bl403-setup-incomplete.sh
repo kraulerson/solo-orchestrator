@@ -206,6 +206,7 @@ if [ "$INIT_RC" -ne 0 ] && incomplete_banner g1 && ! complete_banner g1 \
    && rgrep g1 -qF 'git clone https://github.com/kraulerson/claude-dev-framework.git "' \
    && rgrep g1 -qE '/scripts/init\.sh" --profile web-app </dev/null$' \
    && sgrep g1 -qF 'Then commit the files those lines changed under .claude/' \
+   && sgrep g1 -qF '.claude-backup/, which git ignores, can be deleted' \
    && ! sgrep g1 -qF 'scripts/check-gate.sh --repair' \
    && usable g1; then
   pass "G1: clone fails → Setup INCOMPLETE, rc=$INIT_RC, the summary names the clone and its remedy and not the host advice, the project is in place"
