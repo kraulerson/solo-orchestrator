@@ -978,6 +978,11 @@ run_child_suite "tests/test-brownfield-wp10b-decision-table.sh" \
 run_child_suite "tests/test-bl296-hook-roster-unconditional.sh" \
   "BL-296: Solo's own session-hook roster registers without the CDF clone" \
   "BL-296 roster tests FAILED (run tests/test-bl296-hook-roster-unconditional.sh for details)"
+# BL-403 (b): a failed Guardrails clone or install, or a roster that did not
+# register, ended "Setup Complete" with exit 0. Runs init.sh: full lane only.
+run_child_suite "tests/test-bl403-setup-incomplete.sh" \
+  "BL-403: the Guardrails clone, install and the hook roster end Setup INCOMPLETE; verify-install's manual issues do not" \
+  "BL-403 setup-incomplete tests FAILED (run tests/test-bl403-setup-incomplete.sh for details)"
 run_child_suite "tests/test-brownfield-wp7-adoption-record.sh" \
   "WP7/1: the Adoption Record and its eight-clause structural contract" \
   "WP7 Adoption Record tests FAILED (run tests/test-brownfield-wp7-adoption-record.sh for details)"
