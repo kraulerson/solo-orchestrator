@@ -151,6 +151,11 @@ soif_sibling_anchor() {
 #   • create_and_protect_remote's failure paths (every print_fail
 #     inside that function feeds `return 1`, which the outer caller
 #     records via `record_init_failure`).
+#   • `## BL-403:` (b): the Development Guardrails clone, their install
+#     (non-zero exit, or no manifest), and the Solo hook roster's receipt,
+#     each a record_init_failure call in create_project. NOT
+#     verify-install.sh's exit: its manual issues include optional tools a
+#     fresh machine lacks.
 #   • print_init_failures_summary prints a "Setup INCOMPLETE" banner
 #     with a re-listing of every tracked failure when INIT_FAILURES is
 #     non-empty.
@@ -164,8 +169,41 @@ soif_sibling_anchor() {
 # allow <reason>` annotation justifying continuation. See its header
 # for the regex + allowlist contract.
 INIT_FAILURES=()
+# `## BL-403:` set by the host-setup wrap only, so the summary prints the
+# check-gate advice for that failure and not for a Guardrails or roster one.
+INIT_HOST_FAILURE=false
 record_init_failure() {
   INIT_FAILURES+=("$1")
+}
+
+# _bl403_guardrails_recipe CLONE PROFILE [clone] — `## BL-403:` (Karl, CH1):
+# the remedy for a Guardrails clone or install failure, as lines to paste from
+# the project folder. The Guardrails installer writes .claude/manifest.json
+# with `>`, dropping every key Solo Orchestrator put there, so the first line
+# saves the manifest as it stands (a copy an earlier attempt saved is kept, so a
+# re-run cannot save an already-rewritten one) and the last merges it back
+# underneath the installer's (its keys win where both have one). The saved copy
+# is the working file, not the commit: a key written after the scaffold commit
+# (`check-gate.sh --backfill-host`, say) survives. Drop the first and last lines
+# when the installer merges instead (fix sent upstream). Paths are quoted. The
+# installer line reads from /dev/null: given a terminal, the installer asks
+# questions, and in a shell that feeds a pasted block to it line by line its
+# `read` would swallow the merge line. A completed init commits the Guardrails
+# files and removes .claude-backup/; the recipe cannot, so the remedy's closing
+# sentence says so.
+_bl403_guardrails_recipe() {
+  local clone="$1" profile="$2" with_clone="${3:-}" nl='
+'
+  local r="Remedy, run these lines from the project folder:"
+  r="$r$nl      [ -e \".claude/manifest.solo.json\" ] || cp \".claude/manifest.json\" \".claude/manifest.solo.json\""   # BL-403-RECIPE-SAVE
+  if [ -n "$with_clone" ]; then
+    r="$r$nl      git clone https://github.com/kraulerson/claude-dev-framework.git \"$clone\""
+  fi
+  r="$r$nl      bash \"$clone/scripts/init.sh\" --profile $profile </dev/null"   # BL-403-RECIPE-NO-TTY
+  r="$r$nl      jq -s '.[0] + .[1]' \".claude/manifest.solo.json\" \".claude/manifest.json\" > \".claude/manifest.json.tmp\" && mv \".claude/manifest.json.tmp\" \".claude/manifest.json\" && rm \".claude/manifest.solo.json\""   # BL-403-RECIPE-MERGE
+  r="$r$nl     The last line puts Solo Orchestrator's settings back, saved by the first: the Guardrails installer rewrites .claude/manifest.json and drops them (its own keys win where both have one)."
+  r="$r$nl     Then commit the files those lines changed under .claude/ (git status lists them); .claude-backup/, which git ignores, can be deleted."   # BL-403-RECIPE-COMMIT
+  printf '%s' "$r"
 }
 
 # BL-084: best-effort "who acknowledged this" identity for the recorded
@@ -367,7 +405,11 @@ check_prerequisites() {
   if command -v jq &>/dev/null; then
     print_ok "jq $(jq --version 2>/dev/null)"
   else
-    print_warn "jq not found (required by Development Guardrails for Claude Code for JSON operations)"
+    # `## BL-403:` (Karl's ruling CJ1, 2026-12-22): jq is REQUIRED here as it is in the
+    # non-interactive run, which refuses without it. Before this, a missing jq only warned,
+    # and the hook roster (soif_register_hook_roster in create_project, behind `command -v jq`)
+    # was then skipped in silence: a project with no Solo hooks that still said "Setup Complete".
+    print_fail "jq not found (required by Solo Orchestrator's hook registration and by Development Guardrails for Claude Code)"  # lint-fail-emit-exit-status: allow check_prerequisites accumulator pattern — missing tools are collected into missing_required[] and a single `exit 1` at the function tail fires only when at least one required tool is absent; the interactive install path may install the tool before that check, in which case the [FAIL] line is a status diagnostic only.
     if [ "$interactive" = true ]; then
       if [ "$os_type" = "Darwin" ] && command -v brew &>/dev/null; then
         prompt_install "jq" "brew install jq"
@@ -383,6 +425,7 @@ check_prerequisites() {
         fi
       fi
     fi
+    command -v jq &>/dev/null || missing_required+=("jq")   # BL-403-JQ-REQUIRED
   fi
 
   # --- Docker (optional) ---
@@ -1819,6 +1862,29 @@ create_project() {
   # MIT-licensed: https://github.com/kraulerson/claude-dev-framework
   local FRAMEWORK_CLONE="$HOME/.claude-dev-framework"
 
+  # Map Solo Orchestrator platform to framework profile name.
+  # CDF ships four profiles: web-app, web-api, desktop-app, mobile-app.
+  # MCP servers are JSON-RPC services over stdio/HTTP — the closest
+  # CDF profile is web-api, so we map mcp_server -> web-api
+  # explicitly (no silent wildcard fall-through). The wildcard arm
+  # remains as a defensive default for any future PLATFORM token
+  # that arrives without a matching CDF profile. See
+  # docs/platform-modules/mcp_server.md §2.1 for the rationale.
+  # Mapped before the clone (`## BL-403:`) so the remedy for a failed clone
+  # or install can name the profile: without --profile, the Guardrails
+  # installer exits 1 with no terminal on a project it cannot classify.
+  local fw_profile
+  case "$PLATFORM" in
+    web)        fw_profile="web-app" ;;
+    desktop)    fw_profile="desktop-app" ;;
+    mobile)     fw_profile="mobile-app" ;;
+    mcp_server) fw_profile="web-api" ;;
+    *)
+      fw_profile="web-api"
+      print_warn "Unknown PLATFORM='$PLATFORM' — defaulting CDF profile to web-api. Add an explicit arm to init.sh to silence this warning."
+      ;;
+  esac
+
   print_info "Installing Development Guardrails for Claude Code..."
   if command -v git &>/dev/null; then
     # Step 1: Check if framework is already installed; if so, offer its update
@@ -1859,10 +1925,13 @@ create_project() {
         print_ok "Development Guardrails for Claude Code cloned successfully"
       else
         rm -rf "$FRAMEWORK_CLONE"
-        print_warn "Could not clone Development Guardrails for Claude Code after 2 attempts (network issue?)."
+        # `## BL-403:` (b) — a scaffold without the Guardrails loses the layer
+        # that refuses the commit-side bypasses (`## BL-399:`), so this is a
+        # setup failure, not a warning: the run ends Setup INCOMPLETE, exit 2.
+        print_fail "Could not clone Development Guardrails for Claude Code after 2 attempts (network issue?)."
+        record_init_failure "Development Guardrails clone — not installed in this project. $(_bl403_guardrails_recipe "$FRAMEWORK_CLONE" "$fw_profile" clone)"   # BL-403-REC-CLONE
         print_warn "The fallback pre-commit hook will still be installed."
-        print_warn "Install manually: git clone https://github.com/kraulerson/claude-dev-framework.git ~/.claude-dev-framework"
-        print_warn "Then from your project: bash ~/.claude-dev-framework/scripts/init.sh"
+        print_warn "The lines that install them are listed in the summary at the end of this run."
       fi
     fi
 
@@ -1906,54 +1975,39 @@ create_project() {
           }' > "$discovery_tmp"
       fi
 
-      # Map Solo Orchestrator platform to framework profile name.
-      # CDF ships four profiles: web-app, web-api, desktop-app, mobile-app.
-      # MCP servers are JSON-RPC services over stdio/HTTP — the closest
-      # CDF profile is web-api, so we map mcp_server -> web-api
-      # explicitly (no silent wildcard fall-through). The wildcard arm
-      # remains as a defensive default for any future PLATFORM token
-      # that arrives without a matching CDF profile. See
-      # docs/platform-modules/mcp_server.md §2.1 for the rationale.
-      local fw_profile
-      case "$PLATFORM" in
-        web)        fw_profile="web-app" ;;
-        desktop)    fw_profile="desktop-app" ;;
-        mobile)     fw_profile="mobile-app" ;;
-        mcp_server) fw_profile="web-api" ;;
-        *)
-          fw_profile="web-api"
-          print_warn "Unknown PLATFORM='$PLATFORM' — defaulting CDF profile to web-api. Add an explicit arm to init.sh to silence this warning."
-          ;;
-      esac
-
       # Run the framework's init with:
       #   --profile: select profile non-interactively (v4.1.0+)
       #   --prepopulate: skip interactive discovery interview (v4.0.0+)
       #   --skip-plugin-check: Superpowers/Context7 already checked above
       print_info "Running Development Guardrails init..."
+      local gr_rc=0
       (cd "$PROJECT_DIR" && bash "$FRAMEWORK_CLONE/scripts/init.sh" \
-        --profile "$fw_profile" --prepopulate "$discovery_tmp" --skip-plugin-check 2>&1) || {
-        print_warn "Development Guardrails init encountered an issue."
-        print_warn "You can run it manually later: bash ~/.claude-dev-framework/scripts/init.sh"
-      }
+        --profile "$fw_profile" --prepopulate "$discovery_tmp" --skip-plugin-check 2>&1) || gr_rc=$?
       rm -f "$discovery_tmp"
 
-      # Verify the framework init produced expected output
-      if [ -f ".claude/manifest.json" ]; then
-        print_ok "Development Guardrails for Claude Code installed and configured"
-
-        # Remove the CDF migration backup. CDF backs up .claude/ before merging its
-        # hooks — but Solo Orchestrator seeded .claude/ moments earlier in this same
-        # init, so the backup contains no user work, and CDF only merges the hooks
-        # key (nothing is overwritten). Leaving .claude-backup/ around looks like
-        # load-bearing residue to new users.
-        if [ -d ".claude-backup" ]; then
-          rm -rf .claude-backup
-          print_info "Removed CDF migration backup (not needed in Solo Orchestrator flow)"
-        fi
+      # Verify the framework init produced expected output. `## BL-403:` (b):
+      # its exit code AND its manifest. The installer writes
+      # .claude/manifest.json BEFORE it generates and merges its hooks, so a
+      # manifest alone read as "installed and configured" after the hooks step
+      # had failed.
+      if [ "$gr_rc" -ne 0 ]; then
+        print_fail "Development Guardrails init exited $gr_rc — the Guardrails are not fully installed (its output is above)."
+        record_init_failure "Development Guardrails install — its init.sh exited $gr_rc, so its hooks may not be registered. $(_bl403_guardrails_recipe "$FRAMEWORK_CLONE" "$fw_profile")"   # BL-403-REC-INSTALL
+      elif [ ! -f ".claude/manifest.json" ]; then
+        print_fail "Development Guardrails init did not produce .claude/manifest.json"
+        record_init_failure "Development Guardrails install — its init.sh exited 0 but wrote no .claude/manifest.json. $(_bl403_guardrails_recipe "$FRAMEWORK_CLONE" "$fw_profile")"   # BL-403-REC-MANIFEST
       else
-        print_warn "Development Guardrails init did not produce .claude/manifest.json"
-        print_warn "Run manually: bash ~/.claude-dev-framework/scripts/init.sh"
+        print_ok "Development Guardrails for Claude Code installed and configured"
+      fi
+
+      # Remove the CDF migration backup. CDF backs up .claude/ before merging its
+      # hooks — but Solo Orchestrator seeded .claude/ moments earlier in this same
+      # init, so the backup contains no user work, and CDF only merges the hooks
+      # key (nothing is overwritten). Leaving .claude-backup/ around looks like
+      # load-bearing residue to new users.
+      if [ -f ".claude/manifest.json" ] && [ -d ".claude-backup" ]; then
+        rm -rf .claude-backup
+        print_info "Removed CDF migration backup (not needed in Solo Orchestrator flow)"
       fi
 
     fi
@@ -1994,6 +2048,26 @@ create_project() {
         soif_register_hook_roster ".claude/settings.json"
         if [ "$SOIF_ROSTER_ADDED" = true ]; then
           print_ok "Session hooks installed (version check, test gate, MCP gate, Qdrant reminder, commit gate, tool tracking, bypass detector)"
+        fi
+        # `## BL-403:` (b) — THE RECEIPT, not the call. The roster's jq edits
+        # fail quietly (`&& mv`) and the function returns 0 whatever happened,
+        # so read the file back: every script the roster registers must be
+        # named by a hook command (same idea as adoption's
+        # `# BL-242-SESSION-ROSTER-RECEIPT`). A hook added to the roster and not
+        # here is simply not checked; one removed from the roster and left here
+        # turns every init INCOMPLETE, which tests/test-bl403-setup-incomplete.sh
+        # G4 would show.
+        local _roster_missing=""
+        _roster_missing="$(jq -r '[.hooks[]?[]?.hooks[]?.command | strings] as $c
+            | ("session-version-check.sh", "session-test-gate-check.sh", "session-freshness-check.sh",
+               "session-intake-check.sh", "session-cadence-check.sh", "session-end-qdrant-reminder.sh",
+               "pre-commit-gate.sh", "session-mcp-gate.sh", "track-tool-usage.sh", "bypass-detector.sh",
+               "tldr-check.sh", "record-claude-commit.sh", "detect-out-of-band-commits.sh")
+            | select(. as $w | $c | any(contains($w)) | not)' .claude/settings.json 2>/dev/null)" \
+          || _roster_missing="(.claude/settings.json could not be read as JSON)"
+        if [ -n "$_roster_missing" ]; then   # BL-403-ROSTER-RECEIPT
+          print_fail "Solo Orchestrator's session hooks did not all register in .claude/settings.json — missing: $(printf '%s' "$_roster_missing" | tr '\n' ' ')"
+          record_init_failure "Session hooks (soif_register_hook_roster) — not all registered in .claude/settings.json. Remedy: make .claude/settings.json one JSON object whose \"hooks\" is an object of lists, then from the project folder: bash -c '. \"$SCRIPT_DIR/scripts/lib/claude-settings.sh\" && soif_register_hook_roster .claude/settings.json'"   # BL-403-REC-ROSTER
         fi
     fi
   fi
@@ -2304,6 +2378,7 @@ Framework: Solo Orchestrator v1.0"
     # themselves are already on stdout above; the summary's job is to
     # surface that at least one phase failed so an operator scanning only
     # the tail of the log still sees the gap.
+    INIT_HOST_FAILURE=true
     record_init_failure "Host repo setup (create_and_protect_remote) — see [FAIL] lines above; remediate with scripts/check-gate.sh --repair"
   fi
 
@@ -3410,7 +3485,8 @@ print_next_steps() {
 # Failure categorisation:
 #   • Currently tracked: host repo setup (create_and_protect_remote
 #     return-1 paths — push fail, attestation missing, host CLI missing,
-#     protection config fail, verification fail).
+#     protection config fail, verification fail); since `## BL-403:` (b),
+#     the Development Guardrails clone and install, and the Solo hook roster.
 #   • NOT tracked (terminal-exit paths): missing prerequisites (line
 #     112-area + 322), incompatible OS/language (519, interactive
 #     recovery), --enforcement-level validation (3693, 3698). All of
@@ -3436,11 +3512,16 @@ print_init_failures_summary() {
   echo ""
   echo -e "${BOLD}Project files are in place; some setup steps did NOT complete.${NC}"
   echo ""
-  echo "Typical remediation (consult the [FAIL] lines above for specifics):"
-  echo "  scripts/check-gate.sh --backfill-host    # if .claude/manifest.json lacks 'host'"
-  echo "  scripts/check-gate.sh --repair           # re-create remote + branch protection"
-  echo "  scripts/check-gate.sh --preflight        # verify the remote is set up correctly"
-  echo ""
+  if [ "$INIT_HOST_FAILURE" = true ]; then   # BL-403-SUMMARY-HOST-ONLY
+    echo "Typical remediation (consult the [FAIL] lines above for specifics):"
+    echo "  scripts/check-gate.sh --backfill-host    # if .claude/manifest.json lacks 'host'"
+    echo "  scripts/check-gate.sh --repair           # re-create remote + branch protection"
+    echo "  scripts/check-gate.sh --preflight        # verify the remote is set up correctly"
+    echo ""
+  else
+    echo "Each failure above names its own remedy."
+    echo ""
+  fi
   echo "Exit status: 2 (init produced [FAIL] line(s) — wrapper scripts must observe)"
   echo ""
 }
@@ -4567,7 +4648,8 @@ HELPEOF
     # "Setup Complete" banner with "Setup INCOMPLETE" and surface a
     # non-zero exit so wrapper scripts that gate downstream actions on
     # init.sh succeeding observe the gap. record_init_failure callers
-    # (currently the create_and_protect_remote outer wrap) populate the
+    # (the create_and_protect_remote outer wrap; the Guardrails clone and
+    # install and the hook roster, `## BL-403:`) populate the
     # INIT_FAILURES array; see init.sh header block for the contract.
     if [ "${#INIT_FAILURES[@]}" -gt 0 ]; then
       print_init_failures_summary

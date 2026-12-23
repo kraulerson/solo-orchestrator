@@ -30678,6 +30678,59 @@ on specific failures only — the Guardrails clone or install, and the hook rost
 manifest shows the Guardrails installed. `## BL-296:`'s "non-fatal and carries on" describes behaviour; it is not a
 ruling, so (b) conflicts with no decision.
 
+**Fix (b), this branch (`fix/bl403-setup-incomplete-guardrails`).** `create_project` calls `record_init_failure`, so
+the run ends "Setup INCOMPLETE" with exit 2 (`## BL-064:`'s contract: files stay, the banner and exit code tell the
+truth, the remedy is printed), on four failures: the Guardrails clone fails (`# BL-403-REC-CLONE`; it was a
+`print_warn`); the installer returns non-zero (`# BL-403-REC-INSTALL`; its status was not read before, and the real
+installer writes the manifest before it generates hooks, so "installed and configured" printed whenever a manifest
+existed); the installer returns 0 with no manifest (`# BL-403-REC-MANIFEST`); and the Solo hook roster is not all
+registered (`# BL-403-REC-ROSTER`), checked by a receipt that looks for all 13 roster scripts in
+`.claude/settings.json` after `soif_register_hook_roster`, which always returns 0 (`# BL-403-ROSTER-RECEIPT`).
+`verify-install.sh --auto-fix || true` is unchanged: its manual issues stay advisory.
+
+The summary prints each recorded failure's own remedy and the `check-gate.sh` advice only when the remote setup failed
+(`# BL-403-SUMMARY-HOST-ONLY`). The Guardrails remedy is a recipe run from the project folder (Karl's ruling CH1,
+2026-12-22): clone if needed, run the installer with the project's profile, then put Solo's settings back, because the
+Guardrails installer rewrites `.claude/manifest.json` and drops every key it does not write (`deployment`,
+`enforcement_level`, `host`, `mode`, `poc_mode`, `remote_url`, `currency`, `soloFrameworkCommit`, `tldr_mode`):
+the first line saves the working manifest to `.claude/manifest.solo.json` unless an earlier attempt already saved one
+(`# BL-403-RECIPE-SAVE`), and the last merges it under the installer's keys with `jq -s` and removes the copy
+(`# BL-403-RECIPE-MERGE`). The working file, not the scaffold commit, so a key written after the commit (`check-gate.sh
+--backfill-host`, say) survives; kept-if-present, so a re-run after a half-finished attempt cannot save an
+already-rewritten manifest. The overwrite itself is the Guardrails' defect, reported to that repository's session the
+same day; when its installer merges, the recipe's first and last lines can go. The installer line reads `</dev/null`
+(`# BL-403-RECIPE-NO-TTY`): given a terminal the 4.6.0 installer asks questions, and in a shell that feeds a pasted
+block to it line by line its `read` would swallow the merge line. The remedy ends by telling the operator to commit what
+the lines changed under `.claude/` and that `.claude-backup/` can go (`# BL-403-RECIPE-COMMIT`), which a completed init
+does itself (PR #559 review round 1, R1-2 and R1-3).
+
+New suite `tests/test-bl403-setup-incomplete.sh`, 10 cases (G6 below): G1 clone fails, G2 installer fails, G2b no manifest, G3 roster
+incomplete (and the receipt names all 13 roster scripts), G1k a re-run after a half-finished attempt keeps the saved
+copy, G4 and G5 controls ("Setup Complete" with a working Guardrails, and with `verify-install.sh` reporting only
+manual issues), and G1r and G2r, which run the printed recipe as printed from the project folder and assert the
+Guardrails hooks, Solo's hook roster still beside them, every Solo manifest key, the installer's own keys winning
+(G2r's committed manifest carries the failed installer's `frameworkVersion`), and in G2r a key written after the
+commit. Red on `4bab4034`; mutation proofs for each recorded failure, the summary branch, the recipe's merge line, its
+merge order, saving from the commit instead of the working file, and `|| true` → `record_init_failure` (G4, G5); after
+review round 1, for a shortened receipt list (G3), an unguarded save (G1k), and the `</dev/null` and commit sentence
+dropped from the remedy (G1). The
+suite invokes `init.sh`, so it is in the full lane only (`unit-lane-exempt:init-sh-invoker`) until WP2 brings an init
+job to the pull-request lane (`## BL-402:`).
+
+**jq in the interactive run (Karl's ruling CJ1, 2026-12-22).** An interactive run with no `jq` used to warn and go on,
+and the hook roster (behind `command -v jq`) was then skipped in silence; the scripted run already refused at its
+start (`missing required tool: jq`). `check_prerequisites` now prints `jq not found` as a `[FAIL]` and adds `jq` to
+`missing_required[]` when no install brought it in (`# BL-403-JQ-REQUIRED`), so the run ends `Missing required
+prerequisites: jq`, exit 1, before anything is written, as a missing `git` does. Case G6 runs the interactive arm
+(`--dry-run`, which skips the install prompts) with a PATH that has every tool but `jq`; with the line removed, the run
+went on to the project prompts instead.
+
+**Residuals.**
+- A failed roster registration leaves `.claude/settings.json.tmp` in the scaffold commit (`## BL-419:`).
+- An installer that exits 0 after writing its manifest but no hooks still ends "Setup Complete". The real installer
+  (4.6.0) runs under `set -e` and exits 1 there, which `# BL-403-REC-INSTALL` catches; a receipt for the Guardrails'
+  own hooks would close it for any installer.
+
 ## BL-404: no lint keeps the generated `CLAUDE.md` text true — a wrong path in the template went unnoticed since April
 
 **Logged:** 2026-12-22 (assessment of 2026-12-14, DEP-21; WP4c)
@@ -30942,3 +30995,21 @@ rung between those two, and PLATFORM has none. On an adopted project neither of 
 
 **Direction.** Reproduce on an adopted fixture first; if it reproduces, add the rung as `# BL-284-CONTEXT-STATE` did
 for `has_context()`.
+
+## BL-419: a hook-roster write that fails leaves `.claude/settings.json.tmp` behind, and init commits it
+
+**Logged:** 2026-12-22 (found building `## BL-403:` (b), its case G3)
+**Category:** Defect (scaffold hygiene)
+**Severity:** Low — the stray file is harmless to the hooks, but it is committed into the new project and shows as a
+deletion once the roster is repaired
+**Status:** Open
+
+**What.** `soif_register_hook_roster` (`scripts/lib/claude-settings.sh`) edits `.claude/settings.json` one step at a
+time with `jq '…' "$_f" > "$_f.tmp" && mv "$_f.tmp" "$_f"`. When `jq` fails, for example because the Guardrails
+installer left `.claude/settings.json` as `{"hooks":[]}` (an array where every step expects an object), the `mv` never
+runs and `.claude/settings.json.tmp` is left in place. `init.sh` then commits the scaffold with it. Reproduced by
+`tests/test-bl403-setup-incomplete.sh` G3 on `fix/bl403-setup-incomplete-guardrails`: after the roster remedy runs,
+`git status` shows ` D .claude/settings.json.tmp`.
+
+**Direction.** Remove the temp file when a step fails (`|| rm -f "$_f.tmp"`), or write through `mktemp` in the same
+directory and clean it up on any exit from the function. Pin it with a fixture whose `settings.json` makes `jq` fail.
