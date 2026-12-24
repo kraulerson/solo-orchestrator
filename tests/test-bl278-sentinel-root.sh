@@ -299,7 +299,9 @@ fi
 #   git -C target commit      .cwd=session  -> ALLOW
 #   cd target && git commit   .cwd=session  -> ALLOW
 #   git commit                .cwd=target   -> DENY
-# (`git -C` never reaches pa_check at all: `_is_git_commit` does not match it.)
+# (On that date `git -C` never reached pa_check at all: `_is_git_commit` did not
+# match it. Since `## BL-399:` it does, and the first probe is still ALLOW for
+# the reason the second is — the target's sentinel is not the one consulted.)
 # This case pins the CURRENT behaviour honestly — rc 0 and no sentinel denial —
 # and it is expected to pass on origin/main too. The day someone closes the
 # residual by resolving the target from the command text, THIS is the case that

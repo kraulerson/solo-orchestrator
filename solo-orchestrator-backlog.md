@@ -25782,6 +25782,12 @@ contributor's reproduction shows each. No git hook Solo emits reads the question
 **Decision (Karl, 2026-10-08).** Widen `pa_check` now to every command that creates a commit: `merge`, `pull`
 (unless `--ff-only`), `cherry-pick`, `revert`, `rebase`, `am`, and `commit` behind `-C`/`-c`.
 
+**This branch (`fix/bl399-git-command-classifier`), 2026-12-23 — the `-C`/`-c` part only.** `_is_git_commit` now finds
+`commit` behind git's own options (`# BL-399-COMMIT-WORDS`, `## BL-399:`), so `pa_check` holds `git -C <dir> commit`,
+`git -c k=v commit`, `git --git-dir=<dir> commit` and `GIT commit` as it holds `git commit` (cases W01 to W05 of
+`tests/test-bl399-git-command-classifier.sh`). Still open: `merge`, a merging `pull`, `cherry-pick`, `revert`, `rebase`
+and `am`; and the hold is judged on the session's question file and `.cwd`'s, not on the `-C` target's (`## BL-278:`).
+
 **Not a git-hook fix.** No single git hook sees every one of these before the commit is written (measured on git
 2.54.0 by the review of this entry): before writing, `cherry-pick`, `revert` and `rebase` fire neither `pre-commit`
 nor `commit-msg` (only `prepare-commit-msg`; `rebase` also fires `pre-rebase` before it starts), `am` fires only
@@ -25809,6 +25815,14 @@ and the pending-approval hold (`pa_check` uses the same classifier) all let them
 **Direction.** Accept `(create|new)` and a POST to the pulls endpoint through `gh api`. Not covered by this direction,
 and not decided: a project script that opens the pull request (`bash scripts/<name>.sh`), which a check that sees
 only the outer command cannot see (#485 discusses options).
+
+**This branch (`fix/bl399-git-command-classifier`), 2026-12-23 — `gh pr new` only.** `_is_gh_pr_create` takes `create`
+or `new` in its text rule (`# BL-399-PR-TEXT-RULE`) and in the word reader (`# BL-399-PR-SUBCOMMAND`, `## BL-399:`),
+which also reads `GH` and steps over `-R`/`--repo` before or after `pr` (`gh pr -R o/r create`, `gh -R o/r pr new`).
+The pending-approval hold, the process checklist, the Build Loop step count and the UAT check see either spelling
+(cases G01 to G19 of `tests/test-bl399-git-command-classifier.sh`). Still open, as residuals: a pull request opened through the REST API
+(`gh api repos/<owner>/<repo>/pulls`, or `curl`), which is not built here; a gh alias (`gh alias set`); and a project
+script that opens the pull request.
 
 ## BL-327: the pull-request check allows a pull request for a Build Loop with 0 of 5 steps recorded
 
@@ -30575,6 +30589,63 @@ as `gh pr create` (`## BL-326:`). `## BL-325:` (the accepted `-C`/`-c` widening 
 enforcement. Record the wrapper route as a residual — no command-text check can see inside a script, and git's own
 hooks still run there unless the script passes `--no-verify`. One test case per shape, each with a mutation proof.
 Raise the push arm with the Guardrails repository through its own session (cross-repo rule).
+
+**Fix, this branch (`fix/bl399-git-command-classifier`), 2026-12-23.** `_soif_gitcmd_scan` (`# BL-399-CLASSIFY`) reads
+the command as the shell and git do: one awk pass splits the text into simple commands and words (quotes removed,
+`$( )` and backticks entered, here-document bodies skipped, redirections and comments dropped), takes every word that
+names git or gh in any letter case, steps over the options git takes before its subcommand and reads the subcommand
+and its arguments. `_is_git_commit`, `_is_git_push_force` and `_is_gh_pr_create` keep their old regular expression as a
+first step (`# BL-399-COMMIT-TEXT-RULE`, `# BL-399-FORCE-TEXT-RULE`, `# BL-399-PR-TEXT-RULE`), so what matched before
+still matches, and add the reader's answer (`# BL-399-COMMIT-WORDS`, `# BL-399-FORCE-WORDS`, `# BL-399-PR-WORDS`).
+- **Denied now, each with its own reason.** `git commit -n`, alone or in a cluster (`-an`, `-nm "msg"`), `--no-verify`
+  and the shortened spellings git accepts (`--no-verif`, `--no-veri`; `--no-ver` is ambiguous and git rejects it),
+  behind any of git's own options (`# BL-399-COMMIT-NOVERIFY`). `git push --no-verify` in any position, same
+  spellings; `git push -n` is a dry run and is left alone (`# BL-399-PUSH-NOVERIFY`). `core.hooksPath` set for one git
+  command of any kind — `-c`, `--config-env` in both forms, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_PARAMETERS`, the key
+  matched case-insensitively, and a key hidden in a variable (`# BL-399-HOOKSPATH`).
+- **No longer denied.** A commit whose message, or other option value, only names the flag
+  (`git commit -m "--no-verify docs"`). The old arm matched the text anywhere in a commit command; the text rule now
+  leaves out what git reads as a value (`# BL-399-TEXT-NOVERIFY`, `# BL-399-TEXT-DATA-VALUES`,
+  `# BL-399-TEXT-DATA-HEREDOC`), only for a git that is the command of its simple command
+  (`# BL-399-TEXT-DATA-COMMAND-POS`), and holds everywhere else.
+- **The fast path matches its tokens in any letter case** (`# BL-399-FASTPATH-NOCASE`; the caller's setting is put back
+  as found, `# BL-399-FASTPATH-RESTORE-CASE`). On a case-insensitive disk `GIT commit -n` and `GH pr new` run git and
+  gh (measured: git 2.54.0 and gh 2.102.0 on APFS), and the case-sensitive glob allowed them before any arm ran. The
+  predicate line is unchanged, so this keeps WP1a's reason for leaving it alone — that change added no enforcement,
+  this one does. Cost: a command holding a token only in capitals (`echo HIGH`) now reaches the body.
+- **A side effect.** The reader reads all of its input, so the arms it drives survive a multi-line command of 64 KB or
+  more. On `344598c4` such a command, with the trigger on its first line, was allowed by each of the nine deny arms
+  probed (`echo … | grep -q` under `pipefail`, the mechanism of `## BL-238:`); the arms that are a bare `grep -q` —
+  the `SOIF_` assignments, `process-checklist.sh --reset`, `gh repo create --push` — are not fixed here.
+- **Suite.** `tests/test-bl399-git-command-classifier.sh`: real git in a scratch repository is the oracle for each
+  commit, push and hooksPath shape (the hook really skipped, really ran, or git refused the spelling), and 47 mutants
+  of marked lines each flip a named case.
+
+**Residuals, this branch.**
+1. A script that runs git (`bash ./c.sh`): no check of the command text sees inside it; git's own hooks still run
+   there unless the script passes `--no-verify`.
+2. `scripts/hooks/record-claude-commit.sh` keeps its own copy of the old `_is_git_commit`, unchanged here: a commit
+   behind `-C`/`-c` that this check allows is still not written to `.claude/claude-commits.jsonl`.
+3. A word built at run time (`F=-n; git commit $F`, `$(printf -- -n)`, `git commit {-n,-m,x}`), a command
+   substitution inside an unquoted here-document body, an alias or shell function standing for git, a subcommand
+   alias given with `-c alias.<name>=…`, and shell syntax the reader does not model (a zsh glob qualifier or `=( )`
+   splits the command for it) are not seen.
+4. A commit inside a quoted string another program runs is matched only where the old text rules match it:
+   `bash -c "cd x && git commit -n"` is held as a commit but its `-n` is not seen, and `bash -c "git commit …"` is not
+   matched at all, as before.
+5. `git config core.hooksPath <dir>` (set for good) and a config file named by `GIT_CONFIG_GLOBAL` are not denied; the
+   Guardrails' `enforce-evaluate.sh` refuses the first, with other keys that run code (`core.fsmonitor`, `alias.*`
+   with `!`, …), which this arm does not cover.
+6. The conservative direction: `--no-verify` followed by `--verify` is denied although git's last option wins; so is
+   a refspec or pathspec spelled like the flag; and the text rule still denies a commit command that names
+   `--no-verify` outside a value — in a later `echo`, a comment, or a message built by `$(printf …)`.
+7. The Guardrails' own push arm: `git push --no-verify` was reported to that repository's session on 2026-12-23
+   (cross-repo rule; the session was offline, so delivery is queued). Their fix is theirs to make.
+8. The fast path reads the raw text, so a command word split by quotes or a backslash (`g\it commit -n`,
+   `g""it push --no-verify`) holds no token and is allowed before the reader — which does read it — runs, unless the
+   text holds `git` somewhere else (measured: the shell runs git for each). As before this branch. Stripping those
+   characters with a bash builtin is not an option on bash 3.2 (0.11 s for 1 KB of text, measured); one `tr`, run
+   only when the text holds a quote or a backslash, measured 2.1 ms a call.
 
 ## BL-400: the security model is unwritten — phase approvals and tier state are files the agent writes, and Karl's Decision C2 binds them to records it cannot
 

@@ -32,6 +32,24 @@ set -euo pipefail
 # assignments). A `case` glob and not `grep`: no fork, no locale, and `*`
 # spans newlines so a heredoc commit is seen wherever the token sits.
 #
+# `## BL-399:` THE TOKENS MATCH IN ANY LETTER CASE (`# BL-399-FASTPATH-NOCASE`).
+# On a case-insensitive disk — the macOS default — `GIT commit -n` and
+# `GH pr new` run git and gh (measured: git 2.54.0 and gh 2.102.0 on APFS), and
+# the classifier below reads the command word that way. A case-sensitive glob
+# here allowed those before any arm ran. `shopt -s nocasematch` is a builtin, so
+# no fork (measured: an invalid option name on bash 3.0.22; the same answers on
+# 3.1.23, 3.2.57, 4.0.44, 5.2.37 and 5.3.20), and the caller's setting is put
+# back AS FOUND before the body, whose own `case` statements are
+# case-sensitive. The predicate line itself is unchanged. The cost: a command
+# holding a token only in capitals (`echo HIGH`, `GH_TOKEN=…`) now reaches the
+# body, which allows it as it allows `echo digit` (measured, one call: 8 ms on
+# the fast path, 30 ms through the body).
+# NOT CLOSED HERE: this predicate reads the raw text, while the classifier
+# reads the words the shell makes of it. A command word split by quotes or a
+# backslash (`g\it commit -n`) therefore holds no token and is allowed here,
+# unless `git` stands somewhere else in the text. `## BL-399:` records it, with
+# what stripping those characters first would cost.
+#
 # SYNC OBLIGATION — a new arm that inspects the command MUST add the token its
 # trigger needs to `# BL-370-FASTPATH-PREDICATE`, or it never runs for a
 # command without one. tests/test-bl370-gate-fast-path.sh derives every
@@ -59,10 +77,14 @@ _bl370_read=0
 if [ $# -eq 0 ]; then
   _soif_read_tool_input
   _bl370_read=1
+  _bl399_nocase=0
+  shopt -q nocasematch && _bl399_nocase=1
+  shopt -s nocasematch   # BL-399-FASTPATH-NOCASE — `GIT commit`, `Gh pr new`: a case-insensitive disk runs them
   case "$COMMAND" in
     *git*|*gh*|*process-checklist*|*SOIF_*) ;;   # BL-370-FASTPATH-PREDICATE — may concern an arm: fall through
     *) exit 0 ;;   # BL-370-FASTPATH-ALLOW — no arm can match: allow, silently, as the body would
   esac
+  [ "$_bl399_nocase" -eq 1 ] || shopt -u nocasematch   # BL-399-FASTPATH-RESTORE-CASE — as found: the body's own `case` arms stay case-sensitive
 fi
 # BL-370-FASTPATH-END
 
@@ -849,6 +871,508 @@ if [ -z "$COMMAND" ]; then
   exit 0
 fi
 
+# ── BL-399: one git-command classifier ───────────────────────────────
+# BL-399-CLASSIFY. Every arm below asks one of three questions of the command
+# text — is this a `git commit`, a force `git push`, a `gh pr create` — and
+# until `## BL-399:` each asked a regular expression that wanted the subcommand
+# IMMEDIATELY after the command word. git takes options before its subcommand
+# (`git -C . commit`, `git -c k=v commit`, `--git-dir=…`), so those spellings
+# were no commit at all here: no --no-verify refusal, no pending-approval hold
+# (`## BL-325:`), no Build Loop check. `gh pr new`, gh's own alias of
+# `gh pr create`, was no pull request (`## BL-326:`).
+#
+# `_soif_gitcmd_scan` reads the command the way the shell will: it splits the
+# text into simple commands and words — quotes and backslashes removed, `$( )`,
+# backticks and `<( )` entered, here-document bodies skipped, redirections and
+# comments dropped — and for every word that names git or gh (any path, any
+# position in its simple command, any letter case: a case-insensitive disk runs
+# `GIT`) it steps over the options that come before the subcommand and reads
+# the subcommand and its arguments. One awk process, once per hook run, however
+# many arms ask. It reports:
+#   C  a git commit                 N  ... with -n / --no-verify as an OPTION
+#   F  a force git push             V  a git push with --no-verify
+#   P  gh pr create / gh pr new     H  core.hooksPath set for a git command
+#   D  the text `--no-veri` anywhere git does not read it as a value (below)
+#   U  a construct the reader does not model (it then leaves nothing out of D)
+#
+# WHAT IT DOES NOT REPLACE. The three regular expressions stay, each as the
+# FIRST step of its `_is_*` function, so whatever they matched is still matched
+# — including a command inside a quoted string that follows other text
+# (`bash -c "cd x && git commit …"`), which the word reader does not enter. The
+# reader only ADDS matches, with the one exception `## BL-399:` asks for: the
+# --no-verify refusal fired on the text `--no-verify` ANYWHERE in a commit
+# command, so a commit whose MESSAGE named the flag was refused. D leaves out
+# what git reads as a value — the word after -m, -F, -c, -C, -t and the long
+# options that take one, and a here-document that is the message (`-F - <<EOF`,
+# `-m "$(cat <<'EOF' … EOF)"`) — and only for a git that is the command of its
+# simple command, never one that is an argument of another program
+# (`# BL-399-TEXT-DATA-COMMAND-POS`). Everywhere else the text rule holds.
+#
+# NOT SEEN, by this or any reader of the command text (`## BL-399:` residuals):
+# a script that runs git (`bash ./c.sh`); a word built at run time (`$FLAGS`,
+# `$(…)`, brace or glob expansion); a command substitution inside an unquoted
+# here-document body; an alias or shell function standing for git; and a quoted
+# string another program runs, unless the text rules match it.
+#
+# The awk is POSIX — BWK awk, mawk, gawk and busybox awk give the same answers
+# — and runs under LC_ALL=C, so a byte is a character whatever the locale. It
+# must hold no apostrophe: it sits inside a single-quoted shell string.
+_GCS_DONE=0; _GCS_FOR=""
+_GCS_C=0; _GCS_N=0; _GCS_F=0; _GCS_V=0; _GCS_P=0; _GCS_H=0; _GCS_D=0
+_soif_gitcmd_scan() {   # BL-399-CLASSIFY
+  if [ "$_GCS_DONE" = 1 ] && [ "$_GCS_FOR" = "$1" ]; then return 0; fi
+  local out=""
+  out=$(printf '%s' "$1" | LC_ALL=C awk '
+    # ---- the reader: text, to simple commands, to words --------------------
+    # d is the nesting depth: 0 the command line, +1 inside each $( ), backtick
+    # pair or <( ). Per depth: the quote state q, the word being built (tok,
+    # have, ws its first index, wxp 1 when it holds an expansion inside double
+    # quotes and 2 outside them, wq when any of it was quoted), the simple
+    # command it belongs to (cur), rd when the next word is a redirection
+    # target, and the here-documents waiting for the end of the line (HN).
+    function startword(dd) { if (!have[dd]) { have[dd] = 1; tok[dd] = ""; wxp[dd] = 0; wq[dd] = 0; ws[dd] = i } }
+    function markexp(dd, lvl) { if (wxp[dd] < lvl) wxp[dd] = lvl }
+    function newcmd(dd,   c) {
+      c = cur[dd]
+      if (c == 0) { c = ++NC; cur[dd] = c; CN[c] = 0; CFR[c] = fr[dd]; FCN[fr[dd]]++ }
+      return c
+    }
+    function endword(dd, e,   k, c, p) {
+      if (!have[dd]) return
+      have[dd] = 0
+      if (rd[dd]) {
+        rd[dd] = 0
+        for (p = 1; p <= npf[dd]; p++) FOW[pf[dd, p]] = 0
+        npf[dd] = 0
+        return
+      }
+      k = ++NW
+      WT[k] = tok[dd]; WXP[k] = wxp[dd]; WS[k] = ws[dd]; WE[k] = e
+      c = newcmd(dd)
+      CW[c, ++CN[c]] = k
+      for (p = 1; p <= npf[dd]; p++) FOW[pf[dd, p]] = k
+      npf[dd] = 0
+    }
+    function endcmd(dd, e) { endword(dd, e); cur[dd] = 0; rd[dd] = 0 }
+    function openframe(kind, lvl,   f) {
+      f = ++NFR
+      FKIND[f] = kind; FLV[f] = lvl; FCN[f] = 0; FOW[f] = 0
+      pf[d, ++npf[d]] = f
+      d++
+      fr[d] = f; ftype[d] = (kind == "b" ? "b" : "p"); pd[d] = 0; q[d] = ""
+      have[d] = 0; tok[d] = ""; wxp[d] = 0; wq[d] = 0; cur[d] = 0; rd[d] = 0; HN[d] = 0; npf[d] = 0
+    }
+    function closeframe() {
+      endcmd(d, i - 1)
+      if (HN[d] > 0) U = 1
+      d--
+      tok[d] = tok[d] PH
+    }
+    function lineof(p) { while (LS[lc + 1] <= p) lc++; return lc }
+    # A $ at index i; lvl is 1 inside double quotes, 2 outside. Returns 1 when
+    # it read an expansion: the word then holds PH where its text will be.
+    function dollar(lvl,   nx, j, dep, ch, ok) {
+      nx = substr(src, i + 1, 1)
+      if (nx == "(") { markexp(d, lvl); i++; openframe("s", lvl); return 1 }   # BL-399-LEX-SUBST
+      if (nx == "{") {
+        j = i + 2; dep = 1; ok = 0
+        while (j <= L) {
+          ch = substr(src, j, 1)
+          if (ch == "\\") { j += 2; continue }
+          if (ch == "\047" || ch == "\"" || ch == "`" || (ch == "$" && substr(src, j + 1, 1) == "(")) break
+          if (ch == "{") dep++
+          else if (ch == "}") { dep--; if (dep == 0) { ok = 1; break } }
+          j++
+        }
+        markexp(d, lvl)
+        if (!ok) { U = 1; return 0 }
+        tok[d] = tok[d] PH; i = j
+        return 1
+      }
+      if (nx ~ /^[A-Za-z_]$/) {
+        markexp(d, lvl); tok[d] = tok[d] PH; i++
+        while (substr(src, i + 1, 1) ~ /^[A-Za-z0-9_]$/) i++
+        return 1
+      }
+      if (nx != "" && index("0123456789@*#?!$-", nx) > 0) { markexp(d, lvl); tok[d] = tok[d] PH; i++; return 1 }
+      return 0
+    }
+    # The second < of a << is at index i: read the delimiter word and queue the
+    # here-document for the command it belongs to.
+    function heredoc_open(   j, ch, k, delim, hq, strip, c, hn) {
+      strip = 0
+      if (substr(src, i + 1, 1) == "-") { strip = 1; i++ }
+      j = i + 1
+      while (j <= L && (substr(src, j, 1) == " " || substr(src, j, 1) == "\t")) j++
+      delim = ""; hq = 0
+      while (j <= L) {
+        ch = substr(src, j, 1)
+        if (ch == "\047" || ch == "\"") {
+          hq = 1; k = index(substr(src, j + 1), ch)
+          if (k == 0) { U = 1; j = L + 1; break }
+          delim = delim substr(src, j + 1, k - 1); j = j + k + 1
+          continue
+        }
+        if (ch == "\\") { hq = 1; delim = delim substr(src, j + 1, 1); j += 2; continue }
+        if (index(" \t\n;&|()<>", ch) > 0) break
+        delim = delim ch; j++
+      }
+      i = j - 1
+      if (delim == "") { U = 1; return }
+      c = newcmd(d)
+      hn = ++HN[d]
+      HD[d, hn] = delim; HSTRIP[d, hn] = strip; HQ[d, hn] = hq; HRC[d, hn] = c
+    }
+    # A newline at index i ended a command line at depth d: the bodies of the
+    # here-documents queued on it are text, not commands. Step over them. A
+    # delimiter line that never comes is not a here-document this reader can
+    # vouch for (`<<` is also a shift in `(( 1 << 2 ))`): nothing is stepped
+    # over, so what follows is still read as commands.
+    function heredoc_bodies(   h, k, t, found, sl) {
+      if (HN[d] == 0) return   # BL-399-LEX-HEREDOC
+      sl = lineof(i) + 1
+      for (h = 1; h <= HN[d]; h++) {
+        found = 0
+        for (k = sl; k <= NL; k++) {
+          t = LN[k]
+          if (HSTRIP[d, h]) sub(/^\t+/, "", t)
+          if (t == HD[d, h]) { found = 1; break }
+        }
+        if (!found) { U = 1; continue }   # BL-399-LEX-UNCLOSED-HEREDOC
+        NH++
+        HCMD[NH] = HRC[d, h]; HQT[NH] = HQ[d, h]
+        HBS[NH] = LS[sl]; HBE[NH] = LS[k] - 1
+        sl = k + 1
+      }
+      HN[d] = 0
+      i = LS[sl] - 1
+    }
+
+    # ---- what git and gh do with the words ----------------------------------
+    # The words before word j of command c are only assignments, options, the
+    # shell words that open a compound command (this reader does not split on
+    # them) and wrappers that hand their arguments on unread — not eval, xargs
+    # or a shell, which read them again. So word j is the command itself, or an
+    # assignment made for it.
+    function assign_pos(c, j,   a, w) {
+      for (a = 1; a < j; a++) {
+        w = WT[CW[c, a]]
+        if (w ~ /^[A-Za-z_][A-Za-z0-9_]*=/) continue
+        if (substr(w, 1, 1) == "-") continue
+        if (w ~ /^(env|export|declare|typeset|readonly|local|command|exec|builtin|sudo|nohup|nice|time)$/) continue
+        if (w ~ /^(if|then|else|elif|do|while|until)$/ || w == "!" || w == "{") continue
+        return 0   # BL-399-CFG-ASSIGN-POS
+      }
+      return 1
+    }
+    # name=value as git -c and --config-env take it. Config keys are
+    # case-insensitive; a key the text does not show (it is in a variable)
+    # cannot be cleared.
+    function checkkv(kv,   p, key) {
+      p = index(kv, "=")
+      key = (p > 0 ? substr(kv, 1, p - 1) : kv)
+      if (tolower(key) == "core.hookspath") H = 1   # BL-399-CFG-KEY
+      if (index(key, PH) > 0) H = 1   # BL-399-CFG-KEY-HIDDEN
+    }
+    # git commit, words m+1..n of command c. -n is --no-verify, alone or in a
+    # cluster of short options; git also takes any unambiguous prefix of a long
+    # option, and --no-ver could be --no-verbose, so --no-veri is the shortest.
+    # An option that takes a value takes the next word (or the rest of its own),
+    # so that word is never a flag: in -mn the n is the message. -S and -u take
+    # an optional value, attached only. Not stopped at --: an option this table
+    # does not know could have taken the -- as its value. dk: git is the
+    # command of its simple command, so its values are text and nothing else.
+    function commit_args(c, m, n, dk,   a, k, w, p, l, lw) {
+      if (dk) ISC[c] = 1
+      for (a = m + 1; a <= n; a++) {
+        k = CW[c, a]; w = WT[k]
+        if (substr(w, 1, 2) == "--") {
+          if (w == "--no-verify" || w == "--no-verif" || w == "--no-veri") N = 1   # BL-399-COMMIT-OPT-LONG
+          else if (w ~ (LV "$")) { if (a < n) { a++; if (dk) VAL[CW[c, a]] = 1 } }   # BL-399-COMMIT-OPT-LONGVALUE
+          else if (dk && w ~ (LV "=")) VAL[k] = 1
+          continue
+        }
+        if (substr(w, 1, 1) != "-") continue
+        lw = length(w)
+        for (p = 2; p <= lw; p++) {
+          l = substr(w, p, 1)
+          if (l == "n") { N = 1; break }   # BL-399-COMMIT-OPT-SHORT-N
+          if (l == "m" || l == "F" || l == "c" || l == "C" || l == "t") { if (p < lw && dk) VAL[k] = 1; if (p == lw && a < n) { a++; if (dk) VAL[CW[c, a]] = 1 }; break }   # BL-399-COMMIT-OPT-VALUE
+          if (l == "S" || l == "u") break   # BL-399-COMMIT-OPT-OPTVALUE
+        }
+      }
+    }
+    # git push. For push -n is --dry-run, not --no-verify. -f and --force* as
+    # the text rule has them; no value table: a refspec or push option spelled
+    # like the flag is refused too.
+    function push_args(c, m, n,   a, w) {
+      for (a = m + 1; a <= n; a++) {
+        w = WT[CW[c, a]]
+        if (w == "-f" || substr(w, 1, 7) == "--force") F = 1   # BL-399-PUSH-OPT-FORCE
+        if (w == "--no-verify" || w == "--no-verif" || w == "--no-veri") V = 1   # BL-399-PUSH-OPT-NOVERIFY
+      }
+    }
+    # Word j of command c names git. Step over the options git takes before
+    # its subcommand, then read the subcommand. Measured on git 2.54.0 and
+    # 2.25.1, with git(1): -C, -c, --git-dir, --work-tree, --namespace,
+    # --attr-source, --config-env and the undocumented --shallow-file take the
+    # NEXT word (2.25.1 knows neither --attr-source nor --config-env and stops
+    # there), and so did --super-prefix on 2.25.1, which 2.54.0 rejects; the
+    # =value forms and every other option are one word. --help, --version,
+    # --exec-path alone and the other printing options run no subcommand.
+    function gitword(c, j, n,   m, k, w, s) {
+      m = j + 1
+      while (m <= n) {
+        k = CW[c, m]; w = WT[k]
+        if (substr(w, 1, 1) != "-") break
+        if (w == "-c" || w == "--config-env") { if (m < n) checkkv(WT[CW[c, m + 1]]); m += 2; continue }   # BL-399-CFG-DASH-C
+        if (substr(w, 1, 13) == "--config-env=") { checkkv(substr(w, 14)); m++; continue }   # BL-399-CFG-CONFIG-ENV
+        if (w == "-C" || w == "--git-dir" || w == "--work-tree" || w == "--namespace" || w == "--attr-source" || w == "--super-prefix" || w == "--shallow-file") { m += 2; continue }   # BL-399-GLOBAL-VALUE
+        if (w == "-h" || w == "--help" || w == "-v" || w == "--version" || w == "--html-path" || w == "--man-path" || w == "--info-path" || w == "--exec-path" || substr(w, 1, 12) == "--list-cmds=") return   # BL-399-GLOBAL-TERMINAL
+        m++
+      }
+      if (m > n) return
+      k = CW[c, m]
+      if (WXP[k] != 0) return
+      s = WT[k]
+      if (s ~ /^commit([^A-Za-z0-9_]|$)/) { C = 1; commit_args(c, m, n, assign_pos(c, j)) }   # BL-399-TEXT-DATA-COMMAND-POS
+      else if (s ~ /^push/) push_args(c, m, n)
+    }
+    # gh [flag [value]]... pr [flag [value]]... (create | new). gh takes -R and
+    # --repo before or after `pr`; a flag without = may take the next word.
+    function gh_target(w, stage) {
+      if (stage == 0) return (w == "pr")
+      return (w ~ /^(create|new)([^A-Za-z0-9_]|$)/)   # BL-399-PR-SUBCOMMAND
+    }
+    function ghword(c, j, n,   m, w, nw, stage) {
+      m = j + 1; stage = 0
+      while (m <= n) {
+        w = WT[CW[c, m]]
+        if (substr(w, 1, 1) == "-") {
+          if (index(w, "=") == 0 && m < n) {
+            nw = WT[CW[c, m + 1]]
+            if (substr(nw, 1, 1) != "-" && !gh_target(nw, stage)) m++
+          }
+          m++
+          continue
+        }
+        if (!gh_target(w, stage)) return
+        if (stage == 1) { P = 1; return }
+        stage = 1; m++
+      }
+    }
+    function indata(p,   r) {
+      for (r = 1; r <= DN; r++) if (p >= DS[r] && p <= DE[r]) return 1
+      return 0
+    }
+    function adddata(s, e) { if (e >= s) { DN++; DS[DN] = s; DE[DN] = e } }
+
+    # The whole text is one record (RS is a byte a command does not hold; the
+    # records are joined again if it does) and is split into lines once. A word
+    # is built a run at a time, below: built a character at a time it cost the
+    # square of its length (13 s for one 512 KB string, measured on BWK awk).
+    BEGIN { RS = "\001" }
+    { REC[NR] = $0 }
+    END {
+      src = (NR > 0 ? REC[1] : "")
+      for (n = 2; n <= NR; n++) src = src "\001" REC[n]
+      L = length(src)
+      NL = split(src, LN, "\n")
+      for (n = 1; n <= NL; n++) LS[n] = (n == 1 ? 1 : LS[n - 1] + length(LN[n - 1]) + 1)
+      LS[NL + 1] = L + 2
+      PH = "\001"
+      LV = "^--(message|file|author|date|cleanup|trailer|reuse-message|reedit-message|fixup|squash|template|pathspec-from-file|unified|inter-hunk-context)"
+      C = 0; N = 0; F = 0; V = 0; P = 0; H = 0; D = 0; U = 0
+      NW = 0; NC = 0; NFR = 0; NH = 0; DN = 0; lc = 1
+      d = 0; fr[0] = 0; ftype[0] = ""; pd[0] = 0; q[0] = ""; have[0] = 0; tok[0] = ""; wxp[0] = 0; wq[0] = 0
+      cur[0] = 0; rd[0] = 0; HN[0] = 0; npf[0] = 0; FCN[0] = 0
+
+      for (i = 1; i <= L; i++) {
+        m0 = q[d]
+        # A run of characters that mean nothing in this quote state is taken
+        # whole, 255 at most at a time; what is left is one character that does.
+        w0 = substr(src, i, 256)
+        if (m0 == "") r0 = match(w0, /[ \t\n\\\047"`$#;|&()<>]/)
+        else if (m0 == "\"") r0 = match(w0, /["\\`$]/)
+        else if (m0 == "\047") r0 = index(w0, "\047")
+        else r0 = match(w0, /[\\\047]/)
+        if (r0 != 1) {
+          if (r0 == 0) r0 = length(w0) + 1
+          if (m0 == "") startword(d)
+          tok[d] = tok[d] substr(w0, 1, r0 - 1)
+          i += r0 - 2   # BL-399-LEX-RUN
+          continue
+        }
+        ch0 = substr(w0, 1, 1)
+        if (m0 == "\047") {
+          if (ch0 == "\047") q[d] = ""; else tok[d] = tok[d] ch0
+          continue
+        }
+        if (m0 == "A") {
+          if (ch0 == "\\" && i < L) { markexp(d, 2); tok[d] = tok[d] substr(src, i + 1, 1); i++; continue }
+          if (ch0 == "\047") q[d] = ""; else tok[d] = tok[d] ch0
+          continue
+        }
+        if (m0 == "\"") {
+          if (ch0 == "\\" && i < L) {
+            nx0 = substr(src, i + 1, 1)
+            if (nx0 == "\n") { i++; continue }
+            if (index("\"\\$`", nx0) > 0) { tok[d] = tok[d] nx0; i++; continue }
+            tok[d] = tok[d] ch0
+            continue
+          }
+          if (ch0 == "\"") { q[d] = ""; continue }
+          if (ch0 == "`") {
+            if (ftype[d] == "b") U = 1
+            markexp(d, 1); openframe("b", 1)
+            continue
+          }
+          if (ch0 == "$" && dollar(1)) continue
+          tok[d] = tok[d] ch0
+          continue
+        }
+        if (ch0 == "\\") {
+          if (i < L) {
+            nx0 = substr(src, i + 1, 1); i++
+            if (nx0 == "\n") continue   # BL-399-LEX-CONTINUATION
+            if (ftype[d] == "b" && nx0 == "`") U = 1
+            startword(d); wq[d] = 1; tok[d] = tok[d] nx0
+            continue
+          }
+          startword(d); tok[d] = tok[d] ch0
+          continue
+        }
+        if (ch0 == "\047") { startword(d); wq[d] = 1; q[d] = "\047"; continue }
+        if (ch0 == "\"") { startword(d); wq[d] = 1; q[d] = "\""; continue }
+        if (ch0 == "`") {
+          if (ftype[d] == "b") { closeframe(); continue }
+          startword(d); markexp(d, 2); openframe("b", 2)
+          continue
+        }
+        if (ch0 == "$") {
+          nx0 = substr(src, i + 1, 1)
+          if (nx0 == "\047") { startword(d); wq[d] = 1; q[d] = "A"; i++; continue }
+          if (nx0 == "\"") { startword(d); wq[d] = 1; q[d] = "\""; i++; continue }
+          startword(d)
+          if (dollar(2)) continue
+          tok[d] = tok[d] ch0
+          continue
+        }
+        if (ch0 == " " || ch0 == "\t") { endword(d, i - 1); continue }
+        if (ch0 == "\n") { endcmd(d, i - 1); heredoc_bodies(); continue }
+        if (ch0 == "#" && !have[d]) {   # BL-399-LEX-COMMENT
+          i = LS[lineof(i) + 1] - 2
+          continue
+        }
+        if (ch0 == ";") { endcmd(d, i - 1); continue }
+        if (ch0 == "|") { endcmd(d, i - 1); if (substr(src, i + 1, 1) == "&") i++; continue }
+        if (ch0 == "&") {
+          if (substr(src, i + 1, 1) == ">") {
+            endword(d, i - 1); i++
+            if (substr(src, i + 1, 1) == ">") i++
+            rd[d] = 1
+            continue
+          }
+          endcmd(d, i - 1)
+          continue
+        }
+        if (ch0 == "(") { endcmd(d, i - 1); pd[d]++; continue }
+        if (ch0 == ")") {
+          if (d > 0 && ftype[d] == "p" && pd[d] == 0) { closeframe(); continue }
+          endcmd(d, i - 1)
+          if (pd[d] > 0) pd[d]--
+          continue
+        }
+        if (ch0 == "<" || ch0 == ">") {   # BL-399-LEX-REDIRECT
+          nx0 = substr(src, i + 1, 1)
+          if (nx0 == "(") { startword(d); markexp(d, 2); i++; openframe("x", 2); continue }
+          if (have[d] && !wq[d] && wxp[d] == 0 && tok[d] ~ /^[0-9]+$/) { have[d] = 0; tok[d] = "" }
+          else endword(d, i - 1)
+          if (ch0 == "<" && nx0 == "<") {
+            if (substr(src, i + 2, 1) == "<") { i += 2; rd[d] = 1; continue }
+            i++
+            heredoc_open()
+            continue
+          }
+          if (ch0 == ">" && (nx0 == ">" || nx0 == "|" || nx0 == "&")) i++
+          else if (ch0 == "<" && (nx0 == ">" || nx0 == "&")) i++
+          rd[d] = 1
+          continue
+        }
+        startword(d); tok[d] = tok[d] ch0
+      }
+      if (d > 0 || q[d] != "") U = 1
+      for (; d >= 0; d--) { if (HN[d] > 0) U = 1; endcmd(d, L) }
+
+      for (c = 1; c <= NC; c++) {
+        n = CN[c]
+        for (j = 1; j <= n; j++) {
+          k = CW[c, j]; w = WT[k]
+          # a case pattern ends in an unpaired ")", which this reader would take
+          # for the end of a $( ): with a `case` in the text nothing is left out
+          if (w == "case" && WXP[k] == 0) U = 1   # BL-399-LEX-CASE
+          if (w ~ /^GIT_CONFIG_KEY_[0-9]+=/ && assign_pos(c, j)) checkkv(substr(w, index(w, "=") + 1))   # BL-399-CFG-ENV-KEY
+          if (w ~ /^GIT_CONFIG_PARAMETERS=/ && assign_pos(c, j) && (index(tolower(w), "core.hookspath") > 0 || index(w, PH) > 0)) H = 1   # BL-399-CFG-ENV-PARAMETERS
+          if (WXP[k] != 0) continue
+          # anchored: unanchored, a 128 KB word with no slash cost 30 s (measured)
+          b = w; sub(/^.*\//, "", b); b = tolower(b)   # BL-399-GITWORD-CASE
+          if (b == "git") gitword(c, j, n)
+          else if (b == "gh") ghword(c, j, n)
+        }
+      }
+
+      # D: the text --no-veri outside what git reads as a value. A value word
+      # with no expansion in it; a here-document read by a git commit; and the
+      # body of the one substitution shape that is a message — a lone
+      # `cat <<EOF`, inside double quotes, as a value — unless its delimiter is
+      # unquoted and the body expands something.
+      if (!U) {
+        for (k = 1; k <= NW; k++) if ((k in VAL) && WXP[k] == 0) adddata(WS[k], WE[k])   # BL-399-TEXT-DATA-VALUES
+        for (h = 1; h <= NH; h++) {
+          c = HCMD[h]; ok = 0
+          if (c in ISC) ok = 1
+          else if (CN[c] == 1 && WXP[CW[c, 1]] == 0 && WT[CW[c, 1]] == "cat") {
+            f = CFR[c]
+            if (f > 0 && FCN[f] == 1 && FKIND[f] == "s" && FLV[f] == 1 && FOW[f] > 0 && (FOW[f] in VAL)) ok = 1
+          }
+          if (ok && !HQT[h]) { t = substr(src, HBS[h], HBE[h] - HBS[h] + 1); if (index(t, "$") > 0 || index(t, "`") > 0) ok = 0 }
+          if (ok) adddata(HBS[h], HBE[h])   # BL-399-TEXT-DATA-HEREDOC
+        }
+      }
+      # Each look costs a copy of the rest of the text, so after 200 of them
+      # that were all inside a value the answer is the cautious one.
+      off = 0; rest = src; looks = 0
+      while ((p = index(rest, "--no-veri")) > 0) {
+        if (!indata(off + p) || ++looks > 200) { D = 1; break }   # BL-399-TEXT-NOVERIFY
+        off = off + p; rest = substr(rest, p + 1)
+      }
+      printf "gcs C%d N%d F%d V%d P%d H%d D%d U%d\n", C, N, F, V, P, H, D, U
+    }
+  ') || out=""
+  _GCS_C=0; _GCS_N=0; _GCS_F=0; _GCS_V=0; _GCS_P=0; _GCS_H=0; _GCS_D=0
+  case "$out" in
+    "gcs "*)
+      case "$out" in *" C1 "*) _GCS_C=1 ;; esac
+      case "$out" in *" N1 "*) _GCS_N=1 ;; esac
+      case "$out" in *" F1 "*) _GCS_F=1 ;; esac
+      case "$out" in *" V1 "*) _GCS_V=1 ;; esac
+      case "$out" in *" P1 "*) _GCS_P=1 ;; esac
+      case "$out" in *" H1 "*) _GCS_H=1 ;; esac
+      case "$out" in *" D1 "*) _GCS_D=1 ;; esac
+      ;;
+    *)
+      # The reader did not run (awk failed, or there is none). Say so, and fall
+      # back to what this gate did before it had one: the three text rules in
+      # the `_is_*` functions, and --no-verify anywhere in a commit command.
+      # The push --no-verify and core.hooksPath arms cannot fire without it.
+      echo "[pre-commit-gate] the git-command reader did not run (awk failed or is missing); only the text rules apply to this command" >&2
+      case "$1" in *--no-veri*) _GCS_D=1 ;; esac   # BL-399-READER-UNAVAILABLE
+      ;;
+  esac
+  _GCS_FOR="$1"; _GCS_DONE=1
+  return 0
+}
+
 # BL-020: classify a Bash command as an actual `git commit` invocation.
 # The previous pattern `\bgit\b.*\bcommit\b` over-matched any command line
 # containing both substrings as words — false-positives on read-only git
@@ -859,8 +1383,20 @@ fi
 #     ruling out `git diff <commit-named-path>` etc.
 #   - `git` must NOT be preceded by a quote, ruling out search strings like
 #     `rg "git commit" docs/`. Start-of-line is allowed.
+# `## BL-399:` that pattern is now the TEXT RULE, the first of two steps: it
+# still decides for whatever it matched, and the word reader adds the spellings
+# it cannot see (`git -C . commit`, `"git" commit`, `GIT commit`, a `git \`
+# continued on the next line). One answer per command text, kept: eight arms ask.
+_GCC_DONE=0; _GCC_FOR=""; _GCC=0
 _is_git_commit() {
-  echo "$1" | grep -qE '(^|[^"'\''])git[[:space:]]+commit\b'
+  if [ "$_GCC_DONE" != 1 ] || [ "$_GCC_FOR" != "$1" ]; then
+    _GCC=0
+    if echo "$1" | grep -qE '(^|[^"'\''])git[[:space:]]+commit\b'; then _GCC=1; fi   # BL-399-COMMIT-TEXT-RULE
+    _soif_gitcmd_scan "$1"
+    if [ "$_GCS_C" = 1 ]; then _GCC=1; fi   # BL-399-COMMIT-WORDS
+    _GCC_FOR="$1"; _GCC_DONE=1
+  fi
+  [ "$_GCC" = 1 ]
 }
 
 # tests-precommit-process-2: classify a Bash command as an actual
@@ -901,7 +1437,12 @@ _is_git_push_force() {
   # is blocked, matching the original BL-020-predecessor behavior.
   # T11a/T11b pin the quoted-string + path-name surface; T9/T10 pin the
   # positive path including chained `cd ... && git push -f` invocations.
-  echo "$1" | grep -qE '(^|[^"'\''])git[[:space:]]+push[^;&|]*[[:space:]](-f([[:space:]]|$)|--force)'
+  # `## BL-399:` the text rule first, as it was; then the word reader, for
+  # `git -C . push -f`, `GIT push --force` and the like. The reader ends a
+  # push at the shell operator that ends it, so the echo above stays allowed.
+  if echo "$1" | grep -qE '(^|[^"'\''])git[[:space:]]+push[^;&|]*[[:space:]](-f([[:space:]]|$)|--force)'; then return 0; fi   # BL-399-FORCE-TEXT-RULE
+  _soif_gitcmd_scan "$1"
+  [ "$_GCS_F" = 1 ]   # BL-399-FORCE-WORDS
 }
 
 # tests-precommit-process-3: classify a Bash command as an actual
@@ -910,8 +1451,38 @@ _is_git_push_force() {
 # all three substrings — same defect class as BL-020. Tightened to
 # require `pr` immediately after `gh` and `create` immediately after
 # `pr`, and to reject leading-quote contexts.
+# `## BL-326:` `gh pr new` is gh's own alias of `gh pr create` (`gh pr create
+# --help`, ALIASES), so both the text rule and the word reader take either. The
+# reader also steps over the flags gh takes before and after `pr`
+# (`gh pr -R o/r create`, `gh -R o/r pr new`). A pull request opened through
+# `gh api …/pulls` is not matched: `## BL-326:` records it.
+_GPC_DONE=0; _GPC_FOR=""; _GPC=0
 _is_gh_pr_create() {
-  echo "$1" | grep -qE '(^|[^"'\''])gh[[:space:]]+pr[[:space:]]+create\b'
+  if [ "$_GPC_DONE" != 1 ] || [ "$_GPC_FOR" != "$1" ]; then
+    _GPC=0
+    if echo "$1" | grep -qE '(^|[^"'\''])gh[[:space:]]+pr[[:space:]]+(create|new)\b'; then _GPC=1; fi   # BL-399-PR-TEXT-RULE
+    _soif_gitcmd_scan "$1"
+    if [ "$_GCS_P" = 1 ]; then _GPC=1; fi   # BL-399-PR-WORDS
+    _GPC_FOR="$1"; _GPC_DONE=1
+  fi
+  [ "$_GPC" = 1 ]
+}
+
+# `## BL-399:` the two arms with no older classifier of their own — push
+# --no-verify and core.hooksPath — ask this first: does the text name git at
+# all, in any letter case (`GIT_CONFIG_KEY_0=…` counts)? It is the cheap half;
+# the word reader decides. It is also what tests/test-bl370-gate-fast-path.sh
+# reads as these arms' trigger, so they stay under its sync pin. `-c`, not
+# `-q`: a grep that stops at its first match kills the writer of a command
+# larger than a pipe, and `pipefail` then reads the match as a failure.
+_GIT_DONE=0; _GIT_FOR=""; _GIT=0
+_is_git_text() {
+  if [ "$_GIT_DONE" != 1 ] || [ "$_GIT_FOR" != "$1" ]; then
+    _GIT=0
+    if echo "$1" | grep -ciE 'git' >/dev/null; then _GIT=1; _soif_gitcmd_scan "$1"; fi   # BL-399-GIT-TEXT
+    _GIT_FOR="$1"; _GIT_DONE=1
+  fi
+  [ "$_GIT" = 1 ]
 }
 
 # Block agent-initiated SOIF_FORCE_STEP bypass (match assignment, not diagnostic reads)
@@ -954,17 +1525,54 @@ HOOKEOF
   fi
 fi
 
-# Block --no-verify flag on git commit (bypasses security hooks)
-if _is_git_commit "$COMMAND" && echo "$COMMAND" | grep -qE -- '--no-verify'; then
+# Block --no-verify flag on git commit (bypasses security hooks).
+# `## BL-399:` the flag as git reads it (N): --no-verify, its short form -n —
+# alone or in a cluster, `-an`, `-nm "msg"` — and the shortened spellings git
+# accepts, wherever the commit sits behind git's own options. And the text rule
+# (D): `--no-veri` anywhere in the command that git does not read as a value,
+# which is what this arm matched before, less a message that only names the
+# flag. A later `--verify` would win in git; the flag is refused all the same.
+if _is_git_commit "$COMMAND" && { [ "$_GCS_N" = 1 ] || [ "$_GCS_D" = 1 ]; }; then   # BL-399-COMMIT-NOVERIFY
   cat << HOOKEOF
-{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "The --no-verify flag bypasses security hooks (gitleaks, Semgrep). Remove --no-verify and commit normally."}}
+{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "The --no-verify flag bypasses security hooks (gitleaks, Semgrep). Remove --no-verify and commit normally. The same goes for its short form -n and for the shortened spellings git accepts (--no-verif, --no-veri)."}}
+HOOKEOF
+  exit 0
+fi
+
+# `## BL-399:` core.hooksPath set for ONE git command points git at another
+# hooks folder, so none of the installed hooks run — for a commit, a push or
+# anything else. On the command line that is `git -c core.hooksPath=…`,
+# `--config-env[=]core.hooksPath=VAR`, or the environment forms
+# GIT_CONFIG_KEY_<n>=core.hooksPath and GIT_CONFIG_PARAMETERS written in front
+# of the command or exported for later ones. Config keys are case-insensitive.
+# A key the text does not show (`-c "$KV"`) is refused too: it cannot be
+# cleared. Reading the key, searching for it or naming it in a message is not
+# setting it. `git config core.hooksPath <dir>`, which sets it for good, is not
+# this arm's: `## BL-399:` records it.
+if _is_git_text "$COMMAND" && [ "$_GCS_H" = 1 ]; then   # BL-399-HOOKSPATH
+  cat << HOOKEOF
+{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "This command sets core.hooksPath for git on the command line (git -c core.hooksPath=<dir>, --config-env, GIT_CONFIG_KEY_<n> or GIT_CONFIG_PARAMETERS), or gives the config key through a variable this check cannot read. That points git at another hooks folder, so the security and process hooks do not run. Run git without it. If the hooks folder has to change, ask the Orchestrator to do it in their own terminal."}}
+HOOKEOF
+  exit 0
+fi
+
+# `## BL-399:` git push --no-verify skips the pre-push hook, which is where the
+# review-before-push check runs (`## BL-243:`). Any position after `push`, any
+# of git's own options before it, and the shortened spellings git accepts. For
+# push, -n is --dry-run and is NOT refused. Here, before the pending-approval
+# hold and the --amend arm, because the --amend arm ends the hook with an
+# allow: a push chained after an amended commit must not ride through on it.
+if _is_git_text "$COMMAND" && [ "$_GCS_V" = 1 ]; then   # BL-399-PUSH-NOVERIFY
+  cat << HOOKEOF
+{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "git push --no-verify skips the pre-push hook, which is where the review-before-push check runs. Remove --no-verify (git also accepts it shortened to --no-verif or --no-veri) and push normally. A dry run is git push -n, which is not refused."}}
 HOOKEOF
   exit 0
 fi
 
 # --- BL-015: pending-approval sentinel reader ---
 # Blocks git commit and gh pr create when .claude/pending-approval.json exists.
-# Runs after security gates (SOIF_*, no-remote, --no-verify) but before
+# Runs after security gates (SOIF_*, no-remote, --no-verify, core.hooksPath,
+# push --no-verify) but before
 # workflow gates (--amend, bl006_check, --check-commit-ready) so pending
 # approval preempts workflow concerns without hiding security violations.
 # See docs/builders-guide.md "Structured Decision Points" for the contract.
@@ -1042,8 +1650,10 @@ EOF
 # covers exactly one shape — a bare `git commit` issued while `.cwd` is inside
 # the repository that owns the sentinel — and no other. `git -C <path> commit`
 # and `cd <path> && git commit` carry their target only in the command text,
-# which nothing here parses (and `_is_git_commit` does not match the `-C` shape
-# at all). `## BL-278:` records both as an open residual with the probes that
+# and nothing here resolves a repository from it. (Since `## BL-399:`
+# `_is_git_commit` does match the `-C` shape, so such a commit reaches this
+# hold — judged on the session's sentinel and `.cwd`'s, still not on the `-C`
+# target's.) `## BL-278:` records both as an open residual with the probes that
 # showed it; resolving the target from the command text is a change to a
 # security arm and is left to the maintainer.
 #
