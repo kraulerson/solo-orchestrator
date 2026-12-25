@@ -30591,18 +30591,25 @@ hooks still run there unless the script passes `--no-verify`. One test case per 
 Raise the push arm with the Guardrails repository through its own session (cross-repo rule).
 
 **Fix, this branch (`fix/bl399-git-command-classifier`), 2026-12-23.** `_soif_gitcmd_scan` (`# BL-399-CLASSIFY`) reads
-the command as the shell and git do: one awk pass splits the text into simple commands and words (quotes removed,
-`$( )` and backticks entered, here-document bodies skipped, redirections and comments dropped), takes every word that
-names git or gh in any letter case, steps over the options git takes before its subcommand and reads the subcommand
-and its arguments. `_is_git_commit`, `_is_git_push_force` and `_is_gh_pr_create` keep their old regular expression as a
+the command as the shell and git do: one awk pass splits the text into simple commands and words (quotes removed and
+`$'…'` escapes decoded, `$( )` and backticks entered — inside backticks less the backslashes the shell takes off before
+it reads the command —, a `<<` inside `(( ))` or `$(( ))` read as the shift it is, here-document bodies skipped,
+redirections and comments dropped), takes every word that names git or gh in any letter case (and zsh's `=git`),
+steps over the options git takes before its subcommand and reads the subcommand and its arguments. Where bash and zsh
+decode a `$'…'` escape differently — an undefined one such as `\-` keeps its backslash in bash and loses it in zsh —
+the reader takes the character alone, the reading that can spell a flag (`# BL-399-LEX-ANSI-OTHER`). `_is_git_commit`, `_is_git_push_force` and `_is_gh_pr_create` keep their old regular expression as a
 first step (`# BL-399-COMMIT-TEXT-RULE`, `# BL-399-FORCE-TEXT-RULE`, `# BL-399-PR-TEXT-RULE`), so what matched before
 still matches, and add the reader's answer (`# BL-399-COMMIT-WORDS`, `# BL-399-FORCE-WORDS`, `# BL-399-PR-WORDS`).
 - **Denied now, each with its own reason.** `git commit -n`, alone or in a cluster (`-an`, `-nm "msg"`), `--no-verify`
   and the shortened spellings git accepts (`--no-verif`, `--no-veri`; `--no-ver` is ambiguous and git rejects it),
   behind any of git's own options (`# BL-399-COMMIT-NOVERIFY`). `git push --no-verify` in any position, same
   spellings; `git push -n` is a dry run and is left alone (`# BL-399-PUSH-NOVERIFY`). `core.hooksPath` set for one git
-  command of any kind — `-c`, `--config-env` in both forms, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_PARAMETERS`, the key
-  matched case-insensitively, and a key hidden in a variable (`# BL-399-HOOKSPATH`).
+  command of any kind — `-c`, `--config-env` in both forms, and the environment forms `GIT_CONFIG_KEY_<n>` and
+  `GIT_CONFIG_PARAMETERS` written in front of the command, behind a wrapper option that takes a word
+  (`env -u NAME …`, `nice -n 10 env …`; `# BL-399-CFG-ASSIGN-OPTARG`), exported beside a bare name
+  (`export X GIT_CONFIG_KEY_0=…`; `# BL-399-CFG-ASSIGN-NAME`) or appended with `+=` (`# BL-399-CFG-ENV-APPEND`) —
+  the key matched case-insensitively, decoded when it is written with `$'…'` escapes, and refused when it is hidden
+  in a variable (`# BL-399-HOOKSPATH`). Not when the assignment is run through `eval` (residual 12).
 - **No longer denied.** A commit whose message, or other option value, only names the flag
   (`git commit -m "--no-verify docs"`). The old arm matched the text anywhere in a commit command; the text rule now
   leaves out what git reads as a value (`# BL-399-TEXT-NOVERIFY`, `# BL-399-TEXT-DATA-VALUES`,
@@ -30617,16 +30624,40 @@ still matches, and add the reader's answer (`# BL-399-COMMIT-WORDS`, `# BL-399-F
   more. On `344598c4` such a command, with the trigger on its first line, was allowed by each of the nine deny arms
   probed (`echo … | grep -q` under `pipefail`, the mechanism of `## BL-238:`); the arms that are a bare `grep -q` —
   the `SOIF_` assignments, `process-checklist.sh --reset`, `gh repo create --push` — are not fixed here.
+- **Refused, not guessed (round 1 of the review, 2026-12-24; `# BL-399-UNREAD`).** Three kinds of text have two
+  readings, each of which hides a command from the other, so a command that names git or gh and holds one is refused
+  with a reason of its own: a `<<` that may or may not open a here-document (inside a `((` pair that is not certainly
+  arithmetic, while a `[` is open, with a `$` in its end word, or after a here-document whose end line never came), a
+  NUL escape in a word git or gh reads, and a backquote inside backquotes. The review's fix for the first — mark the
+  text unmodeled and step over nothing — was measured and not taken: with nothing stepped over, an apostrophe in a
+  real here-document body swallows the commit behind it (`((cat <<EOF`, a body `it's`, `EOF`, `) )`, then
+  `git commit -n`: zsh 5.9 commits with the hook skipped, and `807c5fe6` denied it), while stepping over hides the
+  commit behind `a[1<<EOF]=x` (bash). Arithmetic that is certain is read as arithmetic instead (measured:
+  `((cat <<EOF))` is arithmetic to bash 3.2.57, bash 5.2 and zsh 5.9, and the lines after it are commands), so
+  `(( x = 1 << 2 ))` beside a commit whose message names the flag is allowed, where `807c5fe6` refused it.
+- **When the reader does not run** (awk fails). The commit arm keeps the old text rule, and a command whose text —
+  quotes and backslashes taken out — names git and holds `--no-veri`, `hooksPath`, or `commit` with a short-option
+  cluster that has an n in it is refused with that reason (`# BL-399-READER-UNAVAILABLE-CLOSED`). On `807c5fe6`
+  `git commit -n`, `git push --no-verify`, `git -c core.hooksPath=…` and `git -C . commit --no-verify` were allowed
+  in that state.
+- **Cost.** Three paths cost the square of the input or worse on `807c5fe6`, each measured through the hook on this
+  Mac: 8,000 here-documents with no end line (64 KB) took 14.72 s and take 0.30 s (one look for a missing end line,
+  then none: `# BL-399-LEX-HEREDOC-GIVEUP`); 8,000 assignment words in one command (152 KB) took 14.62 s and take
+  0.23 s (`first_other`, once per command); 8,000 unclosed `${` (32 KB) were stopped by a 100 s watchdog and take
+  0.21 s (`# BL-399-LEX-BRACE`).
 - **Suite.** `tests/test-bl399-git-command-classifier.sh`: real git in a scratch repository is the oracle for each
-  commit, push and hooksPath shape (the hook really skipped, really ran, or git refused the spelling), and 47 mutants
-  of marked lines each flip a named case.
+  commit, push and hooksPath shape (the hook really skipped, really ran, or git refused the spelling), and 78 mutants
+  of marked lines each flip a named case. The oracle is the bash that runs the suite; the shapes only zsh runs
+  (`$'\-n'`, `=git`) and the ones bash and zsh read differently are text-only cases, each with the measurement
+  beside it.
 
 **Residuals, this branch.**
 1. A script that runs git (`bash ./c.sh`): no check of the command text sees inside it; git's own hooks still run
    there unless the script passes `--no-verify`.
 2. `scripts/hooks/record-claude-commit.sh` keeps its own copy of the old `_is_git_commit`, unchanged here: a commit
    behind `-C`/`-c` that this check allows is still not written to `.claude/claude-commits.jsonl`.
-3. A word built at run time (`F=-n; git commit $F`, `$(printf -- -n)`, `git commit {-n,-m,x}`), a command
+3. A word built at run time (`F=-n; git commit $F`, `$(printf -- -n)`, `git commit {-n,-m,x}`, and in zsh
+   `git commit ${:--n}` — measured: it commits with the hook skipped), a command
    substitution inside an unquoted here-document body, an alias or shell function standing for git, a subcommand
    alias given with `-c alias.<name>=…`, and shell syntax the reader does not model (a zsh glob qualifier or `=( )`
    splits the command for it) are not seen.
@@ -30635,7 +30666,9 @@ still matches, and add the reader's answer (`# BL-399-COMMIT-WORDS`, `# BL-399-F
    matched at all, as before.
 5. `git config core.hooksPath <dir>` (set for good) and a config file named by `GIT_CONFIG_GLOBAL` are not denied; the
    Guardrails' `enforce-evaluate.sh` refuses the first, with other keys that run code (`core.fsmonitor`, `alias.*`
-   with `!`, …), which this arm does not cover.
+   with `!`, …), which this arm does not cover. **Karl's ruling HC2 (2026-12-24):** deny `git config core.hooksPath`
+   here as well, after checking that no flow of this framework asks the agent to run it — its own PR, opened after
+   this one merges.
 6. The conservative direction: `--no-verify` followed by `--verify` is denied although git's last option wins; so is
    a refspec or pathspec spelled like the flag; and the text rule still denies a commit command that names
    `--no-verify` outside a value — in a later `echo`, a comment, or a message built by `$(printf …)`.
@@ -30645,7 +30678,48 @@ still matches, and add the reader's answer (`# BL-399-COMMIT-WORDS`, `# BL-399-F
    `g""it push --no-verify`) holds no token and is allowed before the reader — which does read it — runs, unless the
    text holds `git` somewhere else (measured: the shell runs git for each). As before this branch. Stripping those
    characters with a bash builtin is not an option on bash 3.2 (0.11 s for 1 KB of text, measured); one `tr`, run
-   only when the text holds a quote or a backslash, measured 2.1 ms a call.
+   only when the text holds a quote or a backslash, measured 2.1 ms a call. **Karl's ruling QS2 (2026-12-24):** do
+   that — strip quotes and backslashes before the token test — in its own PR, opened after this one merges. It will
+   not reach a command word spelled with `$'…'` escapes (`$'g\x69t' commit -n`: no token even with the quotes gone;
+   the reader decodes it, so it is refused whenever the text holds `git` elsewhere). Until it lands, the comment
+   beside `# BL-370-FASTPATH-ALLOW` and "WHAT S DOES NOT CLAIM" in `tests/test-bl370-gate-fast-path.sh` both say that
+   the fast path and the body disagree on such a command; that PR takes the two sentences back out.
+9. `git -c include.path=<file> commit -m x`, where the file sets `core.hooksPath`: allowed, and git commits with the
+   hook skipped (measured on git 2.54.0). The arm reads the key git is given, not the files a key names; the same
+   holds for `include.path` in a file named by `GIT_CONFIG_GLOBAL` (residual 5).
+10. The dashed program, `$(git --exec-path)/git-commit -n -m x`: git's own subcommand binaries are not the word `git`,
+    so it is no commit to this check — not for the `-n` refusal and not for the pending-approval hold (measured:
+    committed, hook skipped).
+11. **A `${ }` the reader cannot read to its end** — one that holds a quote, a backquote or a `$(`, or runs past 4096
+    characters. It reads the inside of those braces as shell text, which the shell does not, so a `#`, a `<<` or a `)`
+    in there hides what follows. Allowed on `807c5fe6` and still allowed here, and run for real with a receipt hook
+    (committed, hook skipped): `echo ${y:-"a" #} ; git commit -n -m x` on bash 3.2.57 and zsh 5.9;
+    `: ${x:-""<<EOF}`, the commit on the next line, then a line `EOF}` on bash 3.2.57;
+    `echo "$(echo ${y:-"a")} ; git commit -n -m x)"` on zsh 5.9. bash 5.2 was asked the same three with `echo RAN` in
+    place of the commit and ran it each time. Its sibling: bash ends a `${ }` at the first `}` that no inner `${`
+    opened and zsh pairs every `{`; the reader pairs them, so `echo ${x:-{} ; git commit -n -m x #}` is one expansion
+    to it and to zsh, and a commit to bash (measured, bash 3.2.57). Found while verifying round 1 of the review, not
+    in its report. The direction for a fix is to read the braces as a frame of
+    their own (quotes and substitutions inside read by the same reader, `;`, `#`, `<` and `)` plain text there, closed
+    by the first unquoted `}`), and to refuse where bash and zsh end the pair at different places.
+12. An assignment run through `eval` (`eval export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath …; git commit`)
+    is not read as one (measured: committed, hook skipped). `eval` is left out of the wrappers on purpose — it reads
+    its words again, so a value behind it is not plain text — and nothing here reads them that second time.
+13. The conservative direction of the unread arm (`# BL-399-UNREAD`). It refuses a command that names git or gh and
+    holds: a `<<` inside a `((` pair that is not certainly arithmetic (one with a quote, a backslash or a substitution
+    in it, or longer than 2048 characters — `(( n = "$a" << 2 ))`), or while a `[` is open (`echo $[1<<2]`,
+    `a[1<<2]=x`), or with a `$` in its end word; a second here-document after one whose end line is not on a line of
+    its own (bash accepts `EOF)` inside a substitution; one of those is read on as before); a NUL escape in a word
+    of the git or gh command; a backquote inside backquotes. None is how a commit is normally written. For all but
+    the second-here-document kind, a shape was run that committed with the hook skipped under one of the two
+    readings (suite cases T15–T17 and T20–T22 are those shapes); that kind is where the reader stops looking, for
+    its cost.
+14. **Karl's ruling AM1 (2026-12-24)** — three findings that are not this entry's, to be filed and fixed together in
+    one small PR after this one merges (recorded here as ruled; not re-measured on this branch): the `--amend` arm
+    ends the hook with an allow, so `git commit --amend … && git push --force` passes; `git push -uf` and
+    `git push origin +main` are not seen as force pushes; and the deny arms that are a bare
+    `echo "$COMMAND" | grep -q` (the `SOIF_` assignments, `process-checklist.sh --reset`, `gh repo create --push`)
+    allow a multi-line command of 64 KB or more (the `## BL-238:` mechanism; the side-effect bullet above).
 
 ## BL-400: the security model is unwritten — phase approvals and tier state are files the agent writes, and Karl's Decision C2 binds them to records it cannot
 

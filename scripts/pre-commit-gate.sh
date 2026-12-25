@@ -82,7 +82,7 @@ if [ $# -eq 0 ]; then
   shopt -s nocasematch   # BL-399-FASTPATH-NOCASE — `GIT commit`, `Gh pr new`: a case-insensitive disk runs them
   case "$COMMAND" in
     *git*|*gh*|*process-checklist*|*SOIF_*) ;;   # BL-370-FASTPATH-PREDICATE — may concern an arm: fall through
-    *) exit 0 ;;   # BL-370-FASTPATH-ALLOW — no arm can match: allow, silently, as the body would
+    *) exit 0 ;;   # BL-370-FASTPATH-ALLOW — no arm's trigger TEXT is here: allow, silently. As the body would, with one exception: the body's classifiers also read the WORDS (`## BL-399:`), so with this line off the body denies `g\it commit -n`, which holds no token (residual 8 there)
   esac
   [ "$_bl399_nocase" -eq 1 ] || shopt -u nocasematch   # BL-399-FASTPATH-RESTORE-CASE — as found: the body's own `case` arms stay case-sensitive
 fi
@@ -882,18 +882,23 @@ fi
 # `gh pr create`, was no pull request (`## BL-326:`).
 #
 # `_soif_gitcmd_scan` reads the command the way the shell will: it splits the
-# text into simple commands and words — quotes and backslashes removed, `$( )`,
-# backticks and `<( )` entered, here-document bodies skipped, redirections and
-# comments dropped — and for every word that names git or gh (any path, any
-# position in its simple command, any letter case: a case-insensitive disk runs
-# `GIT`) it steps over the options that come before the subcommand and reads
-# the subcommand and its arguments. One awk process, once per hook run, however
-# many arms ask. It reports:
+# text into simple commands and words — quotes and backslashes removed, `$'…'`
+# escapes decoded, `$( )`, backticks and `<( )` entered (inside backticks, less
+# the backslashes the shell takes off before it reads the command), a `<<`
+# inside `(( ))` or `$(( ))` read as the shift it is, here-document bodies
+# skipped, redirections and comments dropped — and for every word that names
+# git or gh (any path, any position in its simple command, any letter case: a
+# case-insensitive disk runs `GIT`) it steps over the options that come before
+# the subcommand and reads the subcommand and its arguments. One awk process,
+# once per hook run, however many arms ask. It reports:
 #   C  a git commit                 N  ... with -n / --no-verify as an OPTION
 #   F  a force git push             V  a git push with --no-verify
 #   P  gh pr create / gh pr new     H  core.hooksPath set for a git command
 #   D  the text `--no-veri` anywhere git does not read it as a value (below)
 #   U  a construct the reader does not model (it then leaves nothing out of D)
+#   X  a construct it cannot read FOR CERTAIN, where each of the two readings
+#      would hide a command from the other; a git or gh command is then
+#      refused, not guessed at (`# BL-399-UNREAD` lists the kinds)
 #
 # WHAT IT DOES NOT REPLACE. The three regular expressions stay, each as the
 # FIRST step of its `_is_*` function, so whatever they matched is still matched
@@ -912,13 +917,36 @@ fi
 # a script that runs git (`bash ./c.sh`); a word built at run time (`$FLAGS`,
 # `$(…)`, brace or glob expansion); a command substitution inside an unquoted
 # here-document body; an alias or shell function standing for git; and a quoted
-# string another program runs, unless the text rules match it.
+# string another program runs, unless the text rules match it. And by THIS
+# reader: what stands behind a `${ }` that holds a quote, a backquote or a
+# `$(` — it reads the inside of those braces as shell text, which the shell
+# does not, so a `#`, a `<<` or a `)` in there can hide what follows
+# (`echo ${y:-"a" #} ; git commit -n`, measured) — and an assignment run
+# through `eval`.
 #
 # The awk is POSIX — BWK awk, mawk, gawk and busybox awk give the same answers
 # — and runs under LC_ALL=C, so a byte is a character whatever the locale. It
 # must hold no apostrophe: it sits inside a single-quoted shell string.
 _GCS_DONE=0; _GCS_FOR=""
-_GCS_C=0; _GCS_N=0; _GCS_F=0; _GCS_V=0; _GCS_P=0; _GCS_H=0; _GCS_D=0
+_GCS_C=0; _GCS_N=0; _GCS_F=0; _GCS_V=0; _GCS_P=0; _GCS_H=0; _GCS_D=0; _GCS_X=0; _GCS_XWHY=""
+
+# The reader did not run, so nothing reads the words (`# BL-399-READER-UNAVAILABLE`
+# below). Does the TEXT hold what could be a hook-skipping option? With quotes
+# and backslashes taken out, it names git and holds `--no-veri`, `hooksPath` in
+# any letter case, or `commit` together with a short-option cluster that has an
+# n in it. Over-wide on purpose — a message that says "use -n" matches too:
+# this is asked only when awk is broken, and the refusal says so.
+_soif_gitcmd_text_could_skip() {
+  local bare=""
+  bare=$(printf '%s' "$1" | tr -d "\"'\\\\")
+  printf '%s' "$bare" | grep -ciE 'git' >/dev/null || return 1
+  if printf '%s' "$bare" | grep -cE -e '--no-veri' >/dev/null; then return 0; fi
+  if printf '%s' "$bare" | grep -ciE 'hookspath' >/dev/null; then return 0; fi
+  if printf '%s' "$bare" | grep -cE 'commit' >/dev/null \
+     && printf '%s' "$bare" | grep -cE -e '(^|[^A-Za-z0-9_-])-[A-Za-z]*n' >/dev/null; then return 0; fi
+  return 1
+}
+
 _soif_gitcmd_scan() {   # BL-399-CLASSIFY
   if [ "$_GCS_DONE" = 1 ] && [ "$_GCS_FOR" = "$1" ]; then return 0; fi
   local out=""
@@ -932,6 +960,11 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
     # target, and the here-documents waiting for the end of the line (HN).
     function startword(dd) { if (!have[dd]) { have[dd] = 1; tok[dd] = ""; wxp[dd] = 0; wq[dd] = 0; ws[dd] = i } }
     function markexp(dd, lvl) { if (wxp[dd] < lvl) wxp[dd] = lvl }
+    # What this reader cannot read for certain is not passed as read. X keeps
+    # the kind of the first one met: 1 a << that may or may not open a
+    # here-document, 2 a NUL escape in a word git or gh reads, 3 a backquote
+    # inside backquotes.
+    function unread(kind) { if (X == 0) X = kind; U = 1 }
     function newcmd(dd,   c) {
       c = cur[dd]
       if (c == 0) { c = ++NC; cur[dd] = c; CN[c] = 0; CFR[c] = fr[dd]; FCN[fr[dd]]++ }
@@ -961,6 +994,10 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
       d++
       fr[d] = f; ftype[d] = (kind == "b" ? "b" : "p"); pd[d] = 0; q[d] = ""
       have[d] = 0; tok[d] = ""; wxp[d] = 0; wq[d] = 0; cur[d] = 0; rd[d] = 0; HN[d] = 0; npf[d] = 0
+      # AE, ar: arithmetic (arith_open). br: square brackets open. bq: inside
+      # backquotes at any depth above — 1 when the nearest pair stands in
+      # double quotes, 2 when it does not.
+      AE[d] = 0; ar[d] = 0; br[d] = 0; bq[d] = (kind == "b" ? lvl : bq[d - 1])
     }
     function closeframe() {
       endcmd(d, i - 1)
@@ -969,24 +1006,101 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
       tok[d] = tok[d] PH
     }
     function lineof(p) { while (LS[lc + 1] <= p) lc++; return lc }
+    # The ( at index i may be followed by another: a "((" command, or the "$(("
+    # of an expansion (the frame it opened is current). bash and zsh read
+    # arithmetic when the ) that pairs with the SECOND ( is followed by
+    # another ), whatever stands in between — measured on bash 3.2.57, 5.2.37
+    # and zsh 5.9: `((cat <<EOF))` is arithmetic in all three, and the lines
+    # after it are commands. AE is the index of that last ) when this is
+    # certain: up to there a << is a shift. It is not certain when a quote, a
+    # backslash or a substitution comes first (it could hide a parenthesis
+    # from the count), past 2048 characters, or after 200 of them: lv is then
+    # the parenthesis depth inside which a << is unread.
+    function arith_open(lv,   w, n, j, dep, ch, nx) {
+      if (substr(src, i + 1, 1) != "(" || ar[d] > 0 || i < AE[d]) return
+      ar[d] = lv
+      if (++NAR > 200) return
+      w = substr(src, i + 2, 2048); n = length(w); dep = 1
+      for (j = 1; j <= n; j++) {
+        ch = substr(w, j, 1)
+        if (ch == "(") dep++
+        else if (ch == ")") { if (--dep == 0) { if (substr(w, j + 1, 1) == ")") { AE[d] = i + j + 2; ar[d] = 0 }; return } }   # BL-399-LEX-ARITH
+        else if (ch == "\047" || ch == "\"" || ch == "`" || ch == "\\") return
+        else if (ch == "$") { nx = substr(w, j + 1, 1); if (nx == "" || index("({[\047\"", nx) > 0) return }
+      }
+    }
+    # Square brackets outside quotes, counted per depth: while one is open a <<
+    # may be a shift — `a[1<<EOF]=x`, `$[1<<EOF]` — or, in `echo a[1<<EOF]`, a
+    # here-document after all.
+    function brackets(t,   p, n, ch) {
+      n = length(t)
+      for (p = 1; p <= n; p++) {
+        ch = substr(t, p, 1)
+        if (ch == "[") br[d]++   # BL-399-LEX-BRACKET
+        else if (ch == "]" && br[d] > 0) br[d]--
+      }
+    }
+    # A backslash at index i inside dollar-single-quotes: returns the character
+    # the escape stands for, and leaves i on the last character it read. The
+    # letters bash and zsh both define are that control character (\a is 7
+    # ... \r is 13, \e is 27); hexadecimal, octal and \u or \U below 128 are
+    # decoded as both decode them (bash 3.2 keeps \u as text, and git rejects
+    # that word). A NUL is PA: bash drops the rest of the quoted text there,
+    # zsh keeps it and the kernel cuts the argument, so no one word is right
+    # (`# BL-399-LEX-NUL`). A code point past 127 is PH: no option, subcommand
+    # or config key holds one. Every other character stands for itself: an
+    # escaped backslash, quote or question mark in both shells, and for the
+    # rest the two disagree — bash keeps the backslash, zsh drops it (measured
+    # on zsh 5.9: \- is a plain -, \m a plain m and \c a plain c) — and the
+    # character alone is the reading that can spell a flag.
+    function ansi(   c, v, k, n, nx, h) {
+      c = substr(src, i + 1, 1); i++
+      v = index("abtnvfr", c)
+      if (v > 0) return sprintf("%c", v + 6)
+      if (c == "e" || c == "E") return sprintf("%c", 27)
+      if (c == "x" || c == "u" || c == "U") {
+        n = (c == "x" ? 2 : (c == "u" ? 4 : 8)); v = 0
+        for (k = 0; k < n; k++) {
+          nx = substr(src, i + 1, 1)
+          h = (nx == "" ? 0 : index("0123456789abcdef", tolower(nx)))
+          if (h == 0) break
+          v = v * 16 + h - 1; i++
+        }
+        if (k == 0) return c
+      } else if (c ~ /^[0-7]$/) {
+        v = c + 0
+        for (k = 1; k < 3; k++) {
+          nx = substr(src, i + 1, 1)
+          if (nx !~ /^[0-7]$/) break
+          v = v * 8 + nx; i++
+        }
+      } else return c   # BL-399-LEX-ANSI-OTHER
+      if (v == 0) return PA
+      if (v < 128) return sprintf("%c", v + 0)
+      markexp(d, 2)
+      return PH
+    }
     # A $ at index i; lvl is 1 inside double quotes, 2 outside. Returns 1 when
     # it read an expansion: the word then holds PH where its text will be.
-    function dollar(lvl,   nx, j, dep, ch, ok) {
+    function dollar(lvl,   nx, j, dep, ch, ok, w, n) {
       nx = substr(src, i + 1, 1)
-      if (nx == "(") { markexp(d, lvl); i++; openframe("s", lvl); return 1 }   # BL-399-LEX-SUBST
+      if (nx == "(") { markexp(d, lvl); i++; openframe("s", lvl); arith_open(1); return 1 }   # BL-399-LEX-SUBST
       if (nx == "{") {
-        j = i + 2; dep = 1; ok = 0
-        while (j <= L) {
-          ch = substr(src, j, 1)
-          if (ch == "\\") { j += 2; continue }
-          if (ch == "\047" || ch == "\"" || ch == "`" || (ch == "$" && substr(src, j + 1, 1) == "(")) break
+        # The closing brace is looked for in the next 4096 characters, and not
+        # at all after 50 pairs that did not close in theirs: looked for to
+        # the end of the text every time, 32 KB of unclosed ${ ran past 100 s
+        # (measured). A pair that is not read to its end is read as text.
+        w = (NBF < 50 ? substr(src, i + 2, 4096) : ""); n = length(w); dep = 1; ok = 0   # BL-399-LEX-BRACE
+        for (j = 1; j <= n; j++) {
+          ch = substr(w, j, 1)
+          if (ch == "\\") { j++; continue }
+          if (ch == "\047" || ch == "\"" || ch == "`" || (ch == "$" && substr(w, j + 1, 1) == "(")) break
           if (ch == "{") dep++
           else if (ch == "}") { dep--; if (dep == 0) { ok = 1; break } }
-          j++
         }
         markexp(d, lvl)
-        if (!ok) { U = 1; return 0 }
-        tok[d] = tok[d] PH; i = j
+        if (!ok) { if (j > n) NBF++; U = 1; return 0 }
+        tok[d] = tok[d] PH; i = i + 1 + j
         return 1
       }
       if (nx ~ /^[A-Za-z_]$/) {
@@ -998,50 +1112,74 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
       return 0
     }
     # The second < of a << is at index i: read the delimiter word and queue the
-    # here-document for the command it belongs to.
-    function heredoc_open(   j, ch, k, delim, hq, strip, c, hn) {
+    # here-document for the command it belongs to. The delimiter is the word
+    # with its quotes removed and nothing expanded: inside double quotes a
+    # backslash quotes " \ $ and ` (`<<"\$EOF"` ends at the line `$EOF`). A $
+    # outside quotes is where this reader stops: a dollar-single-quoted EOF
+    # ends at the line EOF, `$(x)` substitutes nothing here, and it decodes
+    # neither (the word is unread).
+    function heredoc_open(   j, ch, k, delim, hq, strip, c, hn, dol) {
       strip = 0
       if (substr(src, i + 1, 1) == "-") { strip = 1; i++ }
       j = i + 1
       while (j <= L && (substr(src, j, 1) == " " || substr(src, j, 1) == "\t")) j++
-      delim = ""; hq = 0
+      delim = ""; hq = 0; dol = 0
       while (j <= L) {
         ch = substr(src, j, 1)
-        if (ch == "\047" || ch == "\"") {
+        if (ch == "\047") {
           hq = 1; k = index(substr(src, j + 1), ch)
           if (k == 0) { U = 1; j = L + 1; break }
           delim = delim substr(src, j + 1, k - 1); j = j + k + 1
           continue
         }
+        if (ch == "\"") {
+          hq = 1
+          for (j++; j <= L && (ch = substr(src, j, 1)) != "\""; j++) {
+            if (ch == "\\" && j < L && index("\"\\$`", substr(src, j + 1, 1)) > 0) ch = substr(src, ++j, 1)   # BL-399-LEX-HEREDOC-DQ
+            delim = delim ch
+          }
+          if (j > L) { U = 1; break }
+          j++
+          continue
+        }
         if (ch == "\\") { hq = 1; delim = delim substr(src, j + 1, 1); j += 2; continue }
         if (index(" \t\n;&|()<>", ch) > 0) break
+        if (ch == "$") dol = 1
         delim = delim ch; j++
       }
       i = j - 1
+      if (dol) { unread(1); return }   # BL-399-LEX-HEREDOC-DOLLAR
       if (delim == "") { U = 1; return }
       c = newcmd(d)
       hn = ++HN[d]
       HD[d, hn] = delim; HSTRIP[d, hn] = strip; HQ[d, hn] = hq; HRC[d, hn] = c
     }
     # A newline at index i ended a command line at depth d: the bodies of the
-    # here-documents queued on it are text, not commands. Step over them. A
-    # delimiter line that never comes is not a here-document this reader can
-    # vouch for (`<<` is also a shift in `(( 1 << 2 ))`): nothing is stepped
-    # over, so what follows is still read as commands.
-    function heredoc_bodies(   h, k, t, found, sl) {
+    # here-documents queued on it are text, not commands. Step over them. For
+    # an unquoted delimiter the shell joins a body line that ends in a
+    # backslash to the next one BEFORE it compares (`EO\` then `F` is the end
+    # line EOF), so k0..k is one line here too. A delimiter line that never
+    # comes is not a here-document this reader can vouch for (bash takes
+    # `EOF)` for one inside a substitution): nothing is stepped over, so what
+    # follows is still read as commands. It is also the last one looked for:
+    # each look reads to the end of the text (8,000 unclosed ones cost
+    # 14.72 s, measured), so a here-document after it is unread.
+    function heredoc_bodies(   h, k, k0, t, found, sl) {
       if (HN[d] == 0) return   # BL-399-LEX-HEREDOC
       sl = lineof(i) + 1
       for (h = 1; h <= HN[d]; h++) {
+        if (HNF > 0) { unread(1); continue }   # BL-399-LEX-HEREDOC-GIVEUP
         found = 0
         for (k = sl; k <= NL; k++) {
-          t = LN[k]
+          t = LN[k]; k0 = k
+          if (!HQ[d, h]) while (k < NL && match(t, /\\+$/) && RLENGTH % 2 == 1) t = substr(t, 1, length(t) - 1) LN[++k]   # BL-399-LEX-HEREDOC-JOIN
           if (HSTRIP[d, h]) sub(/^\t+/, "", t)
           if (t == HD[d, h]) { found = 1; break }
         }
-        if (!found) { U = 1; continue }   # BL-399-LEX-UNCLOSED-HEREDOC
+        if (!found) { U = 1; HNF = 1; continue }   # BL-399-LEX-UNCLOSED-HEREDOC
         NH++
         HCMD[NH] = HRC[d, h]; HQT[NH] = HQ[d, h]
-        HBS[NH] = LS[sl]; HBE[NH] = LS[k] - 1
+        HBS[NH] = LS[sl]; HBE[NH] = LS[k0] - 1
         sl = k + 1
       }
       HN[d] = 0
@@ -1053,26 +1191,41 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
     # shell words that open a compound command (this reader does not split on
     # them) and wrappers that hand their arguments on unread — not eval, xargs
     # or a shell, which read them again. So word j is the command itself, or an
-    # assignment made for it.
-    function assign_pos(c, j,   a, w) {
-      for (a = 1; a < j; a++) {
+    # assignment made for it. Also stepped over: the word a wrapper option
+    # takes (`env -u NAME`, `nice -n 10`, `sudo -u USER`; OPA is the table, and
+    # an option outside it takes none: in `time -p grep …` grep is the command)
+    # and a bare name given to export and its kind (`export X KEY=value`).
+    # first_other is the index of the first word that is none of these, found
+    # once per command: walked again for each word it cost the square of the
+    # words (14.62 s for 8,000 assignments, measured).
+    function first_other(c,   a, n, w, wr, op) {
+      n = CN[c]; wr = ""; op = ""
+      for (a = 1; a <= n; a++) {
         w = WT[CW[c, a]]
-        if (w ~ /^[A-Za-z_][A-Za-z0-9_]*=/) continue
-        if (substr(w, 1, 1) == "-") continue
-        if (w ~ /^(env|export|declare|typeset|readonly|local|command|exec|builtin|sudo|nohup|nice|time)$/) continue
-        if (w ~ /^(if|then|else|elif|do|while|until)$/ || w == "!" || w == "{") continue
-        return 0   # BL-399-CFG-ASSIGN-POS
+        if (w ~ /^[A-Za-z_][A-Za-z0-9_]*\+?=/) { op = ""; continue }
+        if (substr(w, 1, 1) == "-") { op = w; continue }
+        if (w ~ /^(env|export|declare|typeset|readonly|local|command|exec|builtin|sudo|nohup|nice|time)$/) { wr = w; op = ""; continue }
+        if (w ~ /^(if|then|else|elif|do|while|until)$/ || w == "!" || w == "{") { wr = ""; op = ""; continue }
+        if (op != "" && index(OPA, " " wr ":" op " ") > 0) { op = ""; continue }   # BL-399-CFG-ASSIGN-OPTARG
+        if (wr ~ /^(export|declare|typeset|readonly|local)$/ && w ~ /^[A-Za-z_][A-Za-z0-9_]*$/) { op = ""; continue }   # BL-399-CFG-ASSIGN-NAME
+        return a   # BL-399-CFG-ASSIGN-POS
       }
-      return 1
+      return n + 1
+    }
+    function assign_pos(c, j) {
+      if (!(c in AFO)) AFO[c] = first_other(c)
+      return (j <= AFO[c])
     }
     # name=value as git -c and --config-env take it. Config keys are
-    # case-insensitive; a key the text does not show (it is in a variable)
-    # cannot be cleared.
+    # case-insensitive. A key the reader cannot show — part of it is in a
+    # variable or a substitution (PH), or behind a NUL escape (PA) — cannot be
+    # cleared. A key written with other dollar-single-quote escapes is decoded
+    # (ansi), so it is shown.
     function checkkv(kv,   p, key) {
       p = index(kv, "=")
       key = (p > 0 ? substr(kv, 1, p - 1) : kv)
       if (tolower(key) == "core.hookspath") H = 1   # BL-399-CFG-KEY
-      if (index(key, PH) > 0) H = 1   # BL-399-CFG-KEY-HIDDEN
+      if (index(key, PH) > 0 || index(key, PA) > 0) H = 1   # BL-399-CFG-KEY-HIDDEN
     }
     # git commit, words m+1..n of command c. -n is --no-verify, alone or in a
     # cluster of short options; git also takes any unambiguous prefix of a long
@@ -1180,12 +1333,14 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
       NL = split(src, LN, "\n")
       for (n = 1; n <= NL; n++) LS[n] = (n == 1 ? 1 : LS[n - 1] + length(LN[n - 1]) + 1)
       LS[NL + 1] = L + 2
-      PH = "\001"
+      PH = "\001"; PA = "\002"
       LV = "^--(message|file|author|date|cleanup|trailer|reuse-message|reedit-message|fixup|squash|template|pathspec-from-file|unified|inter-hunk-context)"
-      C = 0; N = 0; F = 0; V = 0; P = 0; H = 0; D = 0; U = 0
-      NW = 0; NC = 0; NFR = 0; NH = 0; DN = 0; lc = 1
+      # wrapper:option pairs where the option takes the NEXT word (env(1), sudo(8), nice(1), the exec builtin)
+      OPA = " env:-u env:-C env:-P env:-S env:-L env:-U env:-a sudo:-u sudo:-g sudo:-h sudo:-p sudo:-C sudo:-D sudo:-R sudo:-T sudo:-r sudo:-t sudo:-U nice:-n exec:-a "
+      C = 0; N = 0; F = 0; V = 0; P = 0; H = 0; D = 0; U = 0; X = 0
+      NW = 0; NC = 0; NFR = 0; NH = 0; DN = 0; lc = 1; HNF = 0; NAR = 0; NBF = 0
       d = 0; fr[0] = 0; ftype[0] = ""; pd[0] = 0; q[0] = ""; have[0] = 0; tok[0] = ""; wxp[0] = 0; wq[0] = 0
-      cur[0] = 0; rd[0] = 0; HN[0] = 0; npf[0] = 0; FCN[0] = 0
+      cur[0] = 0; rd[0] = 0; HN[0] = 0; npf[0] = 0; FCN[0] = 0; AE[0] = 0; ar[0] = 0; br[0] = 0; bq[0] = 0
 
       for (i = 1; i <= L; i++) {
         m0 = q[d]
@@ -1198,8 +1353,10 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
         else r0 = match(w0, /[\\\047]/)
         if (r0 != 1) {
           if (r0 == 0) r0 = length(w0) + 1
-          if (m0 == "") startword(d)
-          tok[d] = tok[d] substr(w0, 1, r0 - 1)
+          t0 = substr(w0, 1, r0 - 1)
+          if (m0 == "") { startword(d); if (index(t0, "[") > 0 || index(t0, "]") > 0) brackets(t0) }
+          else if (bq[d] > 0 && index(t0, "`") > 0) unread(3)   # BL-399-LEX-BACKQUOTE-QUOTED
+          tok[d] = tok[d] t0
           i += r0 - 2   # BL-399-LEX-RUN
           continue
         }
@@ -1209,21 +1366,33 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
           continue
         }
         if (m0 == "A") {
-          if (ch0 == "\\" && i < L) { markexp(d, 2); tok[d] = tok[d] substr(src, i + 1, 1); i++; continue }
+          if (ch0 == "\\" && i < L) { tok[d] = tok[d] ansi(); continue }   # BL-399-LEX-ANSI
           if (ch0 == "\047") q[d] = ""; else tok[d] = tok[d] ch0
           continue
         }
+        # INSIDE BACKQUOTES (bq) THE SHELL READS THE TEXT TWICE. The first
+        # reading finds the closing backquote — for bash the first one without
+        # a backslash, whatever quotes it stands in (zsh rejects one inside
+        # quotes) — and takes the backslash off \\ \$ and \` (and off \" when
+        # the backquotes stand in double quotes); the command is what is left.
+        # So here \$ and \" are live characters, \\ is one backslash that
+        # quotes the unit after it, and a backquote where this reader would
+        # not end the pair (\`, or one inside quotes or inside a $( ) of its
+        # own) is unread.
         if (m0 == "\"") {
           if (ch0 == "\\" && i < L) {
             nx0 = substr(src, i + 1, 1)
             if (nx0 == "\n") { i++; continue }
+            if (bq[d] > 0 && nx0 == "$") continue   # BL-399-LEX-BACKQUOTE-DQ
+            if (bq[d] == 1 && nx0 == "\"") { q[d] = ""; i++; continue }
+            if (bq[d] > 0 && nx0 == "`") unread(3)
             if (index("\"\\$`", nx0) > 0) { tok[d] = tok[d] nx0; i++; continue }
             tok[d] = tok[d] ch0
             continue
           }
           if (ch0 == "\"") { q[d] = ""; continue }
           if (ch0 == "`") {
-            if (ftype[d] == "b") U = 1
+            if (bq[d] > 0) unread(3)
             markexp(d, 1); openframe("b", 1)
             continue
           }
@@ -1235,7 +1404,18 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
           if (i < L) {
             nx0 = substr(src, i + 1, 1); i++
             if (nx0 == "\n") continue   # BL-399-LEX-CONTINUATION
-            if (ftype[d] == "b" && nx0 == "`") U = 1
+            if (bq[d] > 0) {
+              if (nx0 == "`") unread(3)   # BL-399-LEX-BACKQUOTE-NESTED
+              else if (nx0 == "$" || (nx0 == "\"" && bq[d] == 1)) { i--; continue }   # BL-399-LEX-BACKQUOTE-LIVE
+              else if (nx0 == "\\") {   # BL-399-LEX-BACKQUOTE-BACKSLASH
+                nx0 = substr(src, i + 1, 1)
+                if (nx0 == "" || nx0 == "`") { startword(d); tok[d] = tok[d] "\\"; continue }
+                i++
+                nx1 = substr(src, i + 1, 1)
+                if (nx0 == "\\" && nx1 != "" && (index("\\$`", nx1) > 0 || (nx1 == "\"" && bq[d] == 1))) { nx0 = nx1; i++ }
+                if (nx0 == "\n") continue
+              }
+            }
             startword(d); wq[d] = 1; tok[d] = tok[d] nx0
             continue
           }
@@ -1246,6 +1426,7 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
         if (ch0 == "\"") { startword(d); wq[d] = 1; q[d] = "\""; continue }
         if (ch0 == "`") {
           if (ftype[d] == "b") { closeframe(); continue }
+          if (bq[d] > 0) unread(3)
           startword(d); markexp(d, 2); openframe("b", 2)
           continue
         }
@@ -1276,11 +1457,12 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
           endcmd(d, i - 1)
           continue
         }
-        if (ch0 == "(") { endcmd(d, i - 1); pd[d]++; continue }
+        if (ch0 == "(") { endcmd(d, i - 1); arith_open(pd[d] + 2); pd[d]++; continue }
         if (ch0 == ")") {
           if (d > 0 && ftype[d] == "p" && pd[d] == 0) { closeframe(); continue }
           endcmd(d, i - 1)
           if (pd[d] > 0) pd[d]--
+          if (pd[d] < ar[d]) ar[d] = 0
           continue
         }
         if (ch0 == "<" || ch0 == ">") {   # BL-399-LEX-REDIRECT
@@ -1291,6 +1473,13 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
           if (ch0 == "<" && nx0 == "<") {
             if (substr(src, i + 2, 1) == "<") { i += 2; rd[d] = 1; continue }
             i++
+            # A shift, for certain. Or a << that is a shift to one shell and a
+            # here-document to another — inside a "((" pair that is not
+            # certainly arithmetic, or while a [ is open: stepping over a body
+            # would hide the commands of the one reading, reading it as
+            # commands lets a quote in it swallow those of the other.
+            if (i < AE[d]) continue   # BL-399-LEX-SHIFT
+            if (ar[d] > 0 || br[d] > 0) { unread(1); continue }   # BL-399-LEX-HEREDOC-AMBIGUOUS
             heredoc_open()
             continue
           }
@@ -1305,19 +1494,30 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
       for (; d >= 0; d--) { if (HN[d] > 0) U = 1; endcmd(d, L) }
 
       for (c = 1; c <= NC; c++) {
-        n = CN[c]
+        n = CN[c]; g = 0
         for (j = 1; j <= n; j++) {
           k = CW[c, j]; w = WT[k]
           # a case pattern ends in an unpaired ")", which this reader would take
           # for the end of a $( ): with a `case` in the text nothing is left out
           if (w == "case" && WXP[k] == 0) U = 1   # BL-399-LEX-CASE
           if (w ~ /^GIT_CONFIG_KEY_[0-9]+=/ && assign_pos(c, j)) checkkv(substr(w, index(w, "=") + 1))   # BL-399-CFG-ENV-KEY
-          if (w ~ /^GIT_CONFIG_PARAMETERS=/ && assign_pos(c, j) && (index(tolower(w), "core.hookspath") > 0 || index(w, PH) > 0)) H = 1   # BL-399-CFG-ENV-PARAMETERS
+          if (w ~ /^GIT_CONFIG_PARAMETERS=/ && assign_pos(c, j) && (index(tolower(w), "core.hookspath") > 0 || index(w, PH) > 0 || index(w, PA) > 0)) H = 1   # BL-399-CFG-ENV-PARAMETERS
+          # += adds to what the variable already holds, which the text may not
+          # show (`KEY_0=core.hooks; KEY_0+=Path`): it cannot be cleared
+          if (w ~ /^GIT_CONFIG_(KEY_[0-9]+|PARAMETERS)\+=/ && assign_pos(c, j)) H = 1   # BL-399-CFG-ENV-APPEND
+          # a NUL escape in a word of a git or gh command, or in a word that is
+          # the command itself: bash and zsh make different words of it. In
+          # the word of another command (`read -d` and a lone NUL) it changes
+          # nothing this reader answers for, and in an assignment the key rule
+          # has it.
+          if (index(w, PA) > 0 && (g || (w !~ /^[A-Za-z_][A-Za-z0-9_]*\+?=/ && assign_pos(c, j)))) unread(2)   # BL-399-LEX-NUL
           if (WXP[k] != 0) continue
           # anchored: unanchored, a 128 KB word with no slash cost 30 s (measured)
           b = w; sub(/^.*\//, "", b); b = tolower(b)   # BL-399-GITWORD-CASE
-          if (b == "git") gitword(c, j, n)
-          else if (b == "gh") ghword(c, j, n)
+          # zsh puts the path of a command in place of =name: `=git commit -n` runs git there
+          if (substr(b, 1, 1) == "=") b = substr(b, 2)   # BL-399-GITWORD-EQUALS
+          if (b == "git") { g = 1; gitword(c, j, n) }
+          else if (b == "gh") { g = 1; ghword(c, j, n) }
         }
       }
 
@@ -1346,10 +1546,10 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
         if (!indata(off + p) || ++looks > 200) { D = 1; break }   # BL-399-TEXT-NOVERIFY
         off = off + p; rest = substr(rest, p + 1)
       }
-      printf "gcs C%d N%d F%d V%d P%d H%d D%d U%d\n", C, N, F, V, P, H, D, U
+      printf "gcs C%d N%d F%d V%d P%d H%d D%d X%d U%d\n", C, N, F, V, P, H, D, X, U
     }
   ') || out=""
-  _GCS_C=0; _GCS_N=0; _GCS_F=0; _GCS_V=0; _GCS_P=0; _GCS_H=0; _GCS_D=0
+  _GCS_C=0; _GCS_N=0; _GCS_F=0; _GCS_V=0; _GCS_P=0; _GCS_H=0; _GCS_D=0; _GCS_X=0; _GCS_XWHY=""
   case "$out" in
     "gcs "*)
       case "$out" in *" C1 "*) _GCS_C=1 ;; esac
@@ -1359,14 +1559,23 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
       case "$out" in *" P1 "*) _GCS_P=1 ;; esac
       case "$out" in *" H1 "*) _GCS_H=1 ;; esac
       case "$out" in *" D1 "*) _GCS_D=1 ;; esac
+      # the kinds of `unread`, in words for the refusal (JSON text: no quote, backslash, dollar or backquote)
+      case "$out" in
+        *" X1 "*) _GCS_X=1; _GCS_XWHY="it holds a here-document sign (two less-than signs) that the shell may read as something else, or whose text has no end this check can find: inside double parentheses or square brackets, with an end word written with a dollar sign, or after a here-document whose end line is missing." ;;
+        *" X2 "*) _GCS_X=1; _GCS_XWHY="a word of the git or gh command, or the command word itself, is written with a NUL escape inside dollar-single-quotes, and shells do not agree on what such a word is." ;;
+        *" X3 "*) _GCS_X=1; _GCS_XWHY="it holds a backquote inside backquotes, which this check does not follow." ;;
+      esac
       ;;
     *)
       # The reader did not run (awk failed, or there is none). Say so, and fall
       # back to what this gate did before it had one: the three text rules in
       # the `_is_*` functions, and --no-verify anywhere in a commit command.
-      # The push --no-verify and core.hooksPath arms cannot fire without it.
-      echo "[pre-commit-gate] the git-command reader did not run (awk failed or is missing); only the text rules apply to this command" >&2
+      # No arm that needs the words can fire, so what the TEXT could hold is
+      # refused instead of passed (`# BL-399-UNREAD`): a check that could not
+      # run must not report a pass (`## BL-147:`).
+      echo "[pre-commit-gate] the git-command reader did not run (awk failed or is missing); the text rules apply, and a command whose text could hold a hook-skipping option is refused" >&2
       case "$1" in *--no-veri*) _GCS_D=1 ;; esac   # BL-399-READER-UNAVAILABLE
+      if _soif_gitcmd_text_could_skip "$1"; then _GCS_X=1; _GCS_XWHY="the git-command reader did not run (awk failed or is missing), and the text holds what could be an option that skips the hooks: --no-verify, core.hooksPath, or a commit with -n."; fi   # BL-399-READER-UNAVAILABLE-CLOSED
       ;;
   esac
   _GCS_FOR="$1"; _GCS_DONE=1
@@ -1485,6 +1694,18 @@ _is_git_text() {
   [ "$_GIT" = 1 ]
 }
 
+# `## BL-399:` the unread arm (`# BL-399-UNREAD`) asks this: did the reader
+# meet something it could not read for certain, and does the text name git or
+# gh at all, in any letter case? The flag first: it is the reader's answer,
+# already made for this command and almost never set, so the text test — a
+# fork on every `git status` otherwise, with the same `-c` as above for the
+# same reason — runs only then.
+_is_unread_git_or_gh() {
+  _soif_gitcmd_scan "$1"
+  [ "$_GCS_X" = 1 ] || return 1
+  echo "$1" | grep -ciE 'git|gh' >/dev/null   # BL-399-GITGH-TEXT
+}
+
 # Block agent-initiated SOIF_FORCE_STEP bypass (match assignment, not diagnostic reads)
 if echo "$COMMAND" | grep -qE 'SOIF_FORCE_STEP='; then
   cat << HOOKEOF
@@ -1544,11 +1765,16 @@ fi
 # anything else. On the command line that is `git -c core.hooksPath=…`,
 # `--config-env[=]core.hooksPath=VAR`, or the environment forms
 # GIT_CONFIG_KEY_<n>=core.hooksPath and GIT_CONFIG_PARAMETERS written in front
-# of the command or exported for later ones. Config keys are case-insensitive.
-# A key the text does not show (`-c "$KV"`) is refused too: it cannot be
-# cleared. Reading the key, searching for it or naming it in a message is not
-# setting it. `git config core.hooksPath <dir>`, which sets it for good, is not
-# this arm's: `## BL-399:` records it.
+# of the command or exported for later ones — also behind a wrapper option
+# that takes a word (`env -u NAME …`), beside a bare name (`export X KEY=…`)
+# and appended with `+=`; NOT when the assignment is run through `eval`, or
+# when the key is in a file that `include.path` or GIT_CONFIG_GLOBAL names
+# (`## BL-399:` residuals 5, 9 and 12). Config keys are case-insensitive, and
+# one written with `$'…'` escapes is decoded. A key the text does not show
+# (`-c "$KV"`) is refused too: it cannot be cleared. Reading the key,
+# searching for it or naming it in a message is not setting it.
+# `git config core.hooksPath <dir>`, which sets it for good, is not this
+# arm's: `## BL-399:` records it.
 if _is_git_text "$COMMAND" && [ "$_GCS_H" = 1 ]; then   # BL-399-HOOKSPATH
   cat << HOOKEOF
 {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "This command sets core.hooksPath for git on the command line (git -c core.hooksPath=<dir>, --config-env, GIT_CONFIG_KEY_<n> or GIT_CONFIG_PARAMETERS), or gives the config key through a variable this check cannot read. That points git at another hooks folder, so the security and process hooks do not run. Run git without it. If the hooks folder has to change, ask the Orchestrator to do it in their own terminal."}}
@@ -1569,10 +1795,40 @@ HOOKEOF
   exit 0
 fi
 
+# `## BL-399:` WHAT THE READER COULD NOT READ IS NOT PASSED AS READ. Three
+# kinds of text have two readings, and each reading hides a command from the
+# other (X in `_soif_gitcmd_scan`; each shape quoted below ran git with the
+# hook skipped in at least one of bash 3.2.57 and zsh 5.9, measured):
+#   1  a `<<` that may or may not open a here-document — inside a `((` pair
+#      that is not certainly arithmetic (`((cat <<EOF` … `) )` is a
+#      here-document to zsh and none to bash 3.2), while a `[` is open
+#      (`a[1<<EOF]=x` is a shift to bash, `echo a[1<<EOF]` a here-document),
+#      or with a `$` in its end word (`<<$'E\047OF'`). Stepping over the body
+#      hides the commands of the first reading; reading it as commands lets a
+#      quote in it swallow those of the second. Also a `<<` after a
+#      here-document whose end line never came: the reader has stopped
+#      looking by then (`# BL-399-LEX-UNCLOSED-HEREDOC`).
+#   2  a NUL escape in a word git or gh reads (`$'--no-\x76erify\0'`): bash
+#      drops what follows it inside the quotes, zsh keeps it and the kernel
+#      cuts the argument.
+#   3  a backquote inside backquotes.
+# None of them is how a commit is normally written, so a command that names
+# git or gh and holds one is refused, with the kind in the reason. The fourth
+# reason is the reader not running at all (`# BL-399-READER-UNAVAILABLE-CLOSED`).
+# Here, after the three arms above: what the reader DID read keeps its own
+# reason. NOT covered: the constructs the reader misreads without knowing it
+# (`## BL-399:` residuals — a `${ }` it cannot read to its end is the main one).
+if _is_unread_git_or_gh "$COMMAND"; then   # BL-399-UNREAD
+  cat << HOOKEOF
+{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "pre-commit gate: this command names git or gh, and this check cannot read it for certain: ${_GCS_XWHY} So it cannot tell whether an option that skips the hooks is in the command. Run the git or gh command on its own, written plainly."}}
+HOOKEOF
+  exit 0
+fi
+
 # --- BL-015: pending-approval sentinel reader ---
 # Blocks git commit and gh pr create when .claude/pending-approval.json exists.
 # Runs after security gates (SOIF_*, no-remote, --no-verify, core.hooksPath,
-# push --no-verify) but before
+# push --no-verify, the unread arm) but before
 # workflow gates (--amend, bl006_check, --check-commit-ready) so pending
 # approval preempts workflow concerns without hiding security violations.
 # See docs/builders-guide.md "Structured Decision Points" for the contract.

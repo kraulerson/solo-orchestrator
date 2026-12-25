@@ -25,10 +25,13 @@
 #       and the gate stays out of the way. So "git treats this as --no-verify"
 #       is measured on the git that runs the suite, never transcribed.
 #   T, L, F, G, W  shapes with no git to ask: the old text rule and what it now
-#       leaves out, lookalikes that are not git commands, the force-push arm's
-#       verdicts, `gh pr create` and `gh pr new`, and every arm that hangs on
-#       "is this a commit" reached behind -C and -c with the plain form's own
-#       reason.
+#       leaves out, what the reader REFUSES rather than guesses (a `<<` the
+#       shell may or may not read as a here-document, a NUL escape in a word
+#       git reads, a backquote inside backquotes: bash and zsh disagree on
+#       each, measured, so no one shell is the oracle), lookalikes that are not
+#       git commands, the force-push arm's verdicts, `gh pr create` and
+#       `gh pr new`, and every arm that hangs on "is this a commit" reached
+#       behind -C and -c with the plain form's own reason.
 #   H   the fast path matches its tokens in any letter case, puts the caller's
 #       setting back as found, and still allows a command with no token before
 #       anything is sourced (read from an xtrace, so no shim sits in PATH).
@@ -38,8 +41,9 @@
 #       match as a failure once the writer dies on the closed pipe. The word
 #       reader reads all of its input, so the arms it drives survive. Also here:
 #       the reader takes a word 255 characters at a time, and the edges of that.
-#   U   the reader cannot run (awk fails): one line on stderr, and the text
-#       rules still hold — the gate is never quieter than it was.
+#   U   the reader cannot run (awk fails): one line on stderr, the text rules
+#       still hold, and a command whose text could hold a hook-skipping option
+#       is refused with that reason — the gate is never quieter than it was.
 #   M   MUTATION. Every mutant is applied to a private copy of scripts/, to the
 #       ONE code line that carries the marker, with exactly-one-site,
 #       exactly-one-line-changed and `bash -n` asserted, and a control that the
@@ -99,6 +103,7 @@ echo "BL-399: one git-command classifier (interpreter: $BASH, $BASH_VERSION; $(g
 NV='bypasses security hooks'                  # commit --no-verify / -n
 PV='skips the pre-push hook'                  # push --no-verify
 HP='sets core.hooksPath'                      # core.hooksPath for one command
+XR='cannot read it for certain'               # the unread arm: refused, not guessed
 FORCE='Force push overwrites branch history'
 HOLD='pre-commit gate: commit blocked'        # pending-approval hold, a commit
 PRHOLD='PR creation blocked'                  # pending-approval hold, a pull request
@@ -325,6 +330,12 @@ real deny    R24 commit 'git --no-replace-objects --literal-pathspecs commit -n 
 real deny    R25 commit 'git --config-env=a.b=HOME commit -n -m x'
 real deny    R26 commit 'git --config-env a.b=HOME commit -n -m x'
 real deny    R27 commit 'git -C . -c a.b=c --no-pager commit -an -m x'
+# three more that take the NEXT word, one case each (a table row with no case of
+# its own can be deleted unseen). --shallow-file is undocumented; --super-prefix
+# is rejected by git 2.54.0 (it took the next word on 2.25.1), so no real run
+real deny    R90 commit 'git --shallow-file /dev/null commit -n -m x'
+real deny    R91 commit 'git --attr-source HEAD commit -n -m x'
+deny  R92 quiet "$NV" 'git --super-prefix x/ commit -n -m x'
 # the shell removes quotes and backslashes before git sees a word
 real deny    R28 commit 'git commit "-n" -m x'
 real deny    R29 commit "git commit '-n' -m x"
@@ -334,6 +345,30 @@ real deny    R32 commit 'git commit --no-"veri" -m x'
 real deny    R33 commit '\git commit -n -m x'
 real deny    R34 commit '"git" commit -n -m x'
 real deny    R35 commit 'git "commit" -n -m x'
+# $'…' is decoded as the shell decodes it: \x6e, \156 and \u006e are the letter n
+real deny    R103 commit "git commit \$'-\\x6e' -m x"
+real deny    R104 commit "git commit \$'-\\156' -m x"
+real deny    R105 commit "git \$'c\\x6fmmit' -n -m x"
+real deny    R106 commit ": git; \$'g\\x69t' commit -n -m x"
+# zsh and bash 4.2+ decode \u; bash 3.2 keeps it as text and git rejects the word: no one oracle
+deny  R107 quiet "$NV" "git commit \$'-\\u006e' -m x"
+# an escape neither shell defines: zsh drops the backslash (measured on zsh 5.9:
+# it commits through each of these with the hook skipped), bash keeps it and
+# git rejects the word. Again no one oracle, so text only
+deny  R116 quiet "$NV" "git commit \$'\\-n' -m x"
+deny  R117 quiet "$NV" "git \$'co\\mmit' -n -m x"
+deny  R118 quiet "$NV" "git commit \$'--no-ver\\ify' -m x"
+deny  R119 quiet "$NV" "git \$'\\commit' -n -m x"
+# zsh puts a command's path in place of =name (measured: zsh 5.9 commits through
+# it with the hook skipped; to bash `=git` is no command)
+deny  R121 quiet "$NV" '=git commit -n -m x'
+# inside backquotes the shell takes the backslash off \\ \$ and \" (the last
+# when the backquotes stand in double quotes) BEFORE it reads the command
+real deny    R109 commit '`git commit \\-n -m x`'
+real deny    R110 commit 'echo "`git commit \"-n\" -m x`"'
+real deny    R111 commit '`echo x\\\\;git commit -n -m x`'
+real deny    R112 commit 'echo `echo $(git commit \\-n -m x)`'
+real deny    R113 commit 'echo `echo "\$(git commit -n -m x)"`'
 # redirections, continuation lines, separators, compound commands, comments
 real deny    R36 commit 'git 2>&1 commit -n -m x'
 real deny    R37 commit 'git >/dev/null commit -n -m x'
@@ -360,6 +395,21 @@ real deny    R55 commit "git commit -n -F - <<'EOF'${NL}docs: y${NL}EOF"
 real deny    R56 commit "git commit -m \$(cat <<'EOF'${NL}x --no-verify${NL}EOF${NL})"
 # `<<` is a shift here, not a here-document: the commit on the next line is still read
 real deny    R59 commit "(( x = 1 << 2 ))${NL}git commit -n -m x"
+# ... also when a LATER line equals the operand, in each arithmetic spelling
+real deny    R93 commit "((1<<EOF))${NL}git commit -n -m x${NL}EOF"
+real deny    R94 commit "echo \$((1<<EOF${NL}))${NL}git commit -n -m x${NL}EOF"
+real deny    R95 commit "echo \$[1<<EOF]${NL}git commit -n -m x${NL}EOF]"
+real deny    R96 commit "a[1<<EOF]=x${NL}git commit -n -m x${NL}EOF]=x"
+# the end line of a here-document, as the shell finds it: a body line ending in a
+# backslash is joined to the next first; a backslash-dollar inside a double-quoted
+# delimiter is a plain dollar; and with a dollar outside quotes (the delimiter
+# $'EOF' ends at the line EOF) nothing is stepped over
+real deny    R99  commit "cat <<EOF${NL}EO\\${NL}F${NL}git commit -n -m x${NL}EOF"
+real deny    R100 commit "cat <<\$'EOF'${NL}x${NL}EOF${NL}git commit -n -m x${NL}\$EOF"
+real deny    R101 commit "cat <<\"\\\$EOF\"${NL}body${NL}\$EOF${NL}git commit -n -m x${NL}\\\$EOF"
+real deny    R102 commit "cat <<\$(x)${NL}body${NL}\$(x)${NL}git commit -n -m x${NL}\$"
+# an end line that never comes on a line of its own (bash accepts `EOF)`): read on
+real deny    R114 commit "git commit -m \"\$(cat <<EOF${NL}msg${NL}EOF)\" -n"
 if GIT --version >/dev/null 2>&1; then
   real deny  R57 commit 'GIT commit -n -m x'
   real deny  R58 commit 'Git -C . commit --no-verify -m x'
@@ -387,6 +437,15 @@ real allow   R76 commit 'git commit -m x # -n'
 real allow   R77 commit "git commit -m \"\$(cat <<'EOF'${NL}docs: say why --no-verify and -n are refused${NL}${NL}use tail -n 5; never --no-verify${NL}EOF${NL})\""
 real allow   R78 commit "git commit -F - <<'EOF'${NL}docs: mention --no-verify and -n${NL}EOF"
 real allow   R79 commit "git commit -m \"\$(cat <<EOF${NL}docs: an unquoted delimiter, --no-verify in the text${NL}EOF${NL})\""
+# arithmetic is READ as arithmetic, not merely distrusted: beside a shift, a
+# message that names the flag is still a message; so is one written with $'…'
+real allow   R97 commit "(( x = 1 << 2 ))${NL}git commit -m \"docs: --no-verify\""
+real allow   R98 commit "echo \$((1<<20)) >/dev/null; git commit -m \"docs: --no-verify\""
+real allow   R108 commit "git commit -m \$'docs: a\\n--no-verify is refused'"
+real allow   R120 commit "git commit -m \$'\\e[1mdocs\\e[0m: --no-verify'"
+# a ${ } with no quote or substitution inside is one expansion, read whole: its
+# text is not commands (HOME is set here, so the default is never used)
+real allow   R115 commit 'echo ${HOME:-;git commit -n} >/dev/null; git commit -m x'
 # the same message behind an assignment, a wrapper, or inside a compound command
 real allow   R85 commit 'A=1 git commit -m "--no-verify docs"'
 real allow   R86 commit 'env A=1 git commit -m "--no-verify docs"'
@@ -429,6 +488,7 @@ if GIT --version >/dev/null 2>&1; then
 else
   skip_ "P21" "this disk is case-sensitive: GIT does not run here (the gate's verdict for it is in section H)"
 fi
+real deny    P25 push 'echo `git push \\--no-verify origin main`'
 allow P22 quiet 'rg "git push --no-verify" docs/'
 allow P23 quiet 'git log --grep=--no-verify'
 allow P24 quiet 'git stash push --no-verify'
@@ -447,6 +507,18 @@ real deny    K09 cfg-commit 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath 
 real deny    K10 cfg-commit 'env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hookspath GIT_CONFIG_VALUE_0=/dev/null git commit -m x'
 real deny    K11 cfg-commit "GIT_CONFIG_PARAMETERS=\"'core.hooksPath=/dev/null'\" git commit -m x"
 real deny    K12 cfg-push   'git -c core.hooksPath=/dev/null push origin main'
+# the key written with $'…' escapes: decoded, so it is shown
+real deny    K33 cfg-commit "git -c \$'core.hooks\\x50ath=/dev/null' commit -m x"
+real deny    K34 cfg-commit "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=\$'core.hooks\\x50ath' GIT_CONFIG_VALUE_0=/dev/null git commit -m x"
+# \P is no escape: P to zsh (measured: it commits, hook skipped), an invalid key to bash
+deny  K41 quiet "$HP" "git -c \$'core.hooks\\Path=/dev/null' commit -m x"
+# the environment form behind a wrapper option that takes a word, appended with
+# +=, built in two steps, and exported beside a bare name
+real deny    K35 cfg-commit 'env -u X GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x'
+real deny    K36 cfg-commit 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0+=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x'
+real deny    K37 cfg-commit 'export GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=/dev/null; export X GIT_CONFIG_KEY_0=core.hooksPath; git commit -m x'
+real deny    K38 cfg-commit 'nice -n 10 env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x'
+real deny    K39 cfg-commit 'GIT_CONFIG_KEY_0=core.hooks; GIT_CONFIG_KEY_0+=Path; export GIT_CONFIG_KEY_0 GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=/dev/null; git commit -m x'
 real allow   K13 commit     'git -c user.name=Someone commit -m x'
 real allow   K14 commit     'git -c core.hooksPathX=/dev/null commit -m x'
 # any git command, and the environment form set for LATER commands
@@ -464,6 +536,8 @@ allow K28 quiet 'git log -c core.hooksPath=x'
 allow K29 quiet 'rg "core.hooksPath" docs/'
 allow K30 quiet "grep -rn 'GIT_CONFIG_KEY_0=core.hooksPath' tests/"
 allow K31 quiet 'echo GIT_CONFIG_KEY_0=core.hooksPath'
+# an option that takes NO word does not make the word after it one: grep is the command
+allow K40 quiet "time -p grep -rn 'GIT_CONFIG_KEY_0=core.hooksPath' tests/"
 allow K32 quiet 'git commit -m "docs: -c core.hooksPath=/dev/null is refused"'
 
 echo "— T: the text rule, and what it leaves out —"
@@ -493,6 +567,28 @@ deny  T12 quiet "$NV" 'case x in x) git commit -m "--no-verify docs" ;; esac'
 mentions() { local i=0 s=""; while [ "$i" -lt "$1" ]; do s="$s--no-verify "; i=$((i + 1)); done; printf '%s' "$s"; }
 allow T13 quiet "git commit -m \"docs: $(mentions 150)\""
 deny  T14 quiet "$NV" "git commit -m \"docs: $(mentions 250)\""
+# WHAT THE READER DOES NOT GUESS. Where the shell may or may not read a `<<` as a
+# here-document, each reading hides a command from the other: stepping over the
+# body hides the commit when it was no here-document (`a[1<<EOF]=x`, bash), and
+# reading the body as commands lets an apostrophe in it swallow the commit when
+# it was one (measured: zsh commits through T15, bash through T16, both through
+# T17). So neither is taken, and the git or gh command is refused.
+deny  T15 quiet   "$XR" "((cat <<EOF${NL}it's${NL}EOF${NL}) )${NL}git commit -n -m x"
+deny  T16 quiet   "$XR" "echo a[1<<EOF]${NL}it's${NL}EOF]${NL}git commit -n -m x"
+deny  T17 quiet   "$XR" "cat <<\$'E\\047OF'${NL}x${NL}E'OF${NL}git commit -n -m x"
+deny  T18 pending "$XR" "echo a[1<<EOF]${NL}it's${NL}EOF]${NL}gh pr -R o/r new --fill"
+# a second here-document after one whose end line never came: the reader looks
+# for an end line once (each look reads to the end of the text), then stops
+deny  T19 quiet   "$XR" "cat <<A${NL}x${NL}cat <<'B'${NL}it's${NL}B${NL}git commit -n -m x"
+# a NUL escape in a word git reads (bash drops what follows it inside the
+# quotes, zsh keeps it and the kernel cuts the argument there), and a backquote
+# inside backquotes
+deny  T20 quiet   "$XR" "git commit \$'--no-\\x76erify\\0' -m x"
+deny  T21 quiet   "$XR" 'echo `echo \`git commit -n -m x\``'
+# ... or inside quotes inside backquotes: for bash the first backquote without a
+# backslash ends the pair, whatever quotes it stands in (measured: bash 3.2.57
+# commits through T22; zsh 5.9 rejects the command)
+deny  T22 quiet   "$XR" "\`echo 'a\` ; git commit -n -m x ; \`echo b'\`"
 
 echo "— L: lookalikes that are not the command —"
 # in the pending fixture a wrong "commit" or "pull request" would be held
@@ -516,6 +612,10 @@ allow L17 pending 'gh pr list --search create'
 allow L18 pending 'gh pr view new'
 allow L19 pending 'gh issue create --title x'
 allow L20 pending 'git diff docs/gh-pr-create-howto.md'
+# what the unread arm leaves alone: a NUL escape in a word no git or gh reads
+# (the `read -d` idiom), and an unreadable `<<` in a command that names neither
+allow L21 pending "git ls-files -z | while IFS= read -r -d \$'\\0' f; do :; done"
+allow L22 quiet   'echo $[1<<2]; ./scripts/process-checklist.sh --status'
 
 echo "— F: git push --force keeps its verdicts —"
 deny  F01 quiet "$FORCE" 'git push --force'
@@ -669,13 +769,26 @@ u_case() {   # ID FIXTURE NEEDLE CMD
   G_PATH_PREFIX="$TOPTMP/noawk"
   run_gate "$GATE" "$2" "$4"
   G_PATH_PREFIX=""
-  if denied_for "$3" && grep -q 'did not run' "$G_ERR"; then pass "$1 the text rule still refuses, and stderr says the reader did not run  <= $4"
+  if denied_for "$3" && grep -q 'did not run' "$G_ERR"; then pass "$1 refused for '$3', and stderr says the reader did not run  <= $4"
   else fail_ "$1" "with awk failing, expected a deny holding '$3' and a 'did not run' line on stderr for '$4' — got $(verdict); stderr: $(head -c 120 "$G_ERR" | tr '\n' ' ')"; fi
 }
 u_case U01 quiet   "$NV"     'git commit --no-verify -m x'
 u_case U02 pending "$HOLD"   'git commit -m x'
 u_case U03 quiet   "$FORCE"  'git push --force'
 u_case U04 pending "$PRHOLD" 'gh pr new --fill'
+# fail closed: nothing reads the words, so a command whose TEXT could hold a
+# hook-skipping option is refused, and the reason says the reader did not run
+u_case U05 quiet   "$XR"     'git commit -n -m x'
+u_case U06 quiet   "$XR"     'git push --no-verify origin main'
+u_case U07 quiet   "$XR"     'git -c core.hooksPath=/dev/null commit -m x'
+u_case U08 quiet   "$XR"     'git -C . commit --no-verify -m x'
+u_case U09 quiet   "$XR"     'git commit -"n" -m x'
+# ... and only such a command: one that is no commit and holds none is allowed
+G_PATH_PREFIX="$TOPTMP/noawk"
+run_gate "$GATE" quiet 'git status'
+G_PATH_PREFIX=""
+if silent && grep -q 'did not run' "$G_ERR"; then pass "U10 with awk failing, 'git status' is still allowed, and stderr says the reader did not run"
+else fail_ "U10" "with awk failing, 'git status' was expected to be allowed with a 'did not run' line on stderr — got $(verdict)"; fi
 
 # ── M: mutation proofs ────────────────────────────────────────────────────────
 if [ "$GATE" != "$REAL_GATE" ]; then
@@ -802,15 +915,48 @@ if mutant m14 '# BL-399-GIT-TEXT' '    if false; then _GIT=1; fi'; then
   to_allow M14b quiet 'git -c core.hooksPath=/dev/null commit -m x'
 else m_fail M14; fi
 if mutant m15 '# BL-399-READER-UNAVAILABLE' ''; then
+  # With the text-rule line gone the commit arm's own reason goes with it (U01's
+  # needle); the fail-closed line below it still refuses, with the unread reason.
+  G_PATH_PREFIX="$TOPTMP/noawk"
+  run_gate "$MUT_GATE" quiet 'git commit --no-verify -m x'
+  G_PATH_PREFIX=""
+  if denied_for "$XR" && ! denied_for "$NV"; then pass "M15 (MUTATION) with awk failing and the text-rule line gone, the --no-verify reason is gone (the unread arm still refuses)"
+  else fail_ "M15 (MUTATION)" "the mutant changed nothing: still $(verdict)"; fi
+else m_fail M15; fi
+if mutant m51 '# BL-399-READER-UNAVAILABLE-CLOSED' ''; then
   # Not "silent": with awk failing, a commit that gets past this arm dies in the
   # message extractors further down (they are awk too, and the file is set -e),
   # and a hook that dies does not block. The flip is that the deny is gone.
   G_PATH_PREFIX="$TOPTMP/noawk"
-  run_gate "$MUT_GATE" quiet 'git commit --no-verify -m x'
+  run_gate "$MUT_GATE" quiet 'git commit -n -m x'
   G_PATH_PREFIX=""
-  if [ "$(decision)" != deny ]; then pass "M15 (MUTATION) with awk failing and the fallback line gone, the commit is no longer denied (rc=$G_RC)"
-  else fail_ "M15 (MUTATION)" "the mutant changed nothing: still $(verdict)"; fi
-else m_fail M15; fi
+  if [ "$(decision)" != deny ]; then pass "M51 (MUTATION) with awk failing and the fail-closed line gone, 'git commit -n' is no longer denied (rc=$G_RC)"
+  else fail_ "M51 (MUTATION)" "the mutant changed nothing: still $(verdict)"; fi
+else m_fail M51; fi
+if mutant m72 '# BL-399-UNREAD' 'if false; then'; then
+  to_allow M72 quiet "((cat <<EOF${NL}it's${NL}EOF${NL}) )${NL}git commit -n -m x"
+  still    M72b quiet "$NV" 'git commit -n -m x'
+else m_fail M72; fi
+if mutant m73 '# BL-399-GITGH-TEXT' "  echo \"\$1\" | grep -ciE 'git' >/dev/null"; then
+  to_allow M73 pending "echo a[1<<EOF]${NL}it's${NL}EOF]${NL}gh pr -R o/r new --fill"
+  still    M73b quiet "$XR" "echo a[1<<EOF]${NL}it's${NL}EOF]${NL}git commit -n -m x"
+else m_fail M73; fi
+# ... and the three allow-controls of that arm can fail: without the "names git
+# or gh" half L22 is refused, with every git command refused when awk fails so
+# is U10, and without the "a word git reads" half of the NUL rule so is L21
+if mutant m75 '# BL-399-UNREAD' 'if [ "$_GCS_X" = 1 ]; then'; then
+  to_deny M75 quiet "$XR" 'echo $[1<<2]; ./scripts/process-checklist.sh --status'
+else m_fail M75; fi
+if mutant m76 '# BL-399-READER-UNAVAILABLE-CLOSED' '      _GCS_X=1; _GCS_XWHY="unconditional"'; then
+  G_PATH_PREFIX="$TOPTMP/noawk"
+  run_gate "$MUT_GATE" quiet 'git status'
+  G_PATH_PREFIX=""
+  if denied_for "$XR"; then pass "M76 (MUTATION) with awk failing and the refusal made unconditional, 'git status' is denied: U10 is what catches it"
+  else fail_ "M76 (MUTATION)" "the mutant changed nothing for 'git status' with awk failing — got $(verdict)"; fi
+else m_fail M76; fi
+if mutant m77 '# BL-399-LEX-NUL' '          if (index(w, PA) > 0) unread(2)'; then
+  to_deny M77 pending "$XR" "git ls-files -z | while IFS= read -r -d \$'\\0' f; do :; done"
+else m_fail M77; fi
 
 # the word reader: the command word and git's own options
 if mutant m16 '# BL-399-GITWORD-CASE' '          b = w; sub(/^.*\//, "", b)'; then
@@ -822,6 +968,20 @@ if mutant m17 '# BL-399-GLOBAL-VALUE' ''; then
   to_allow M17b quiet 'git --git-dir .git commit -n -m x'
   still    M17c quiet "$NV" 'git --git-dir=.git commit -n -m x'
 else m_fail M17; fi
+# ... and one option of that table at a time: m17 is caught through -C alone, so a
+# row with no case of its own could be deleted unseen (R90, R91 and R92 are theirs)
+if mutant m48 '# BL-399-GLOBAL-VALUE' '        if (w == "-C" || w == "--git-dir" || w == "--work-tree" || w == "--namespace" || w == "--attr-source" || w == "--super-prefix") { m += 2; continue }'; then
+  to_allow M48 quiet 'git --shallow-file /dev/null commit -n -m x'
+  still    M48b quiet "$NV" 'git -C . commit -n -m x'
+else m_fail M48; fi
+if mutant m49 '# BL-399-GLOBAL-VALUE' '        if (w == "-C" || w == "--git-dir" || w == "--work-tree" || w == "--namespace" || w == "--super-prefix" || w == "--shallow-file") { m += 2; continue }'; then
+  to_allow M49 quiet 'git --attr-source HEAD commit -n -m x'
+  still    M49b quiet "$NV" 'git --shallow-file /dev/null commit -n -m x'
+else m_fail M49; fi
+if mutant m50 '# BL-399-GLOBAL-VALUE' '        if (w == "-C" || w == "--git-dir" || w == "--work-tree" || w == "--namespace" || w == "--attr-source" || w == "--shallow-file") { m += 2; continue }'; then
+  to_allow M50 quiet 'git --super-prefix x/ commit -n -m x'
+  still    M50b quiet "$NV" 'git --attr-source HEAD commit -n -m x'
+else m_fail M50; fi
 if mutant m18 '# BL-399-GLOBAL-TERMINAL' ''; then
   to_deny M18 pending "$HOLD" 'git --help commit'
 else m_fail M18; fi
@@ -855,6 +1015,22 @@ else m_fail M24; fi
 if mutant m25 '# BL-399-CFG-ASSIGN-POS' '        continue'; then
   to_deny M25 quiet "$HP" "grep -rn 'GIT_CONFIG_KEY_0=core.hooksPath' tests/"
 else m_fail M25; fi
+# the words that may stand before the assignment: the word a wrapper option
+# takes (and no other option's next word), a bare name after export, and +=
+if mutant m68 '# BL-399-CFG-ASSIGN-OPTARG' ''; then
+  to_allow M68 quiet 'env -u X GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x'
+  to_allow M68b quiet 'nice -n 10 env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x'
+else m_fail M68; fi
+if mutant m69 '# BL-399-CFG-ASSIGN-OPTARG' '        if (op != "") { op = ""; continue }'; then
+  to_deny M69 quiet "$HP" "time -p grep -rn 'GIT_CONFIG_KEY_0=core.hooksPath' tests/"
+else m_fail M69; fi
+if mutant m70 '# BL-399-CFG-ASSIGN-NAME' ''; then
+  to_allow M70 quiet 'export GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=/dev/null; export X GIT_CONFIG_KEY_0=core.hooksPath; git commit -m x'
+else m_fail M70; fi
+if mutant m71 '# BL-399-CFG-ENV-APPEND' ''; then
+  to_allow M71 quiet 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0+=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x'
+  still    M71b quiet "$HP" 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x'
+else m_fail M71; fi
 
 # git commit: the flag, and the options that take the next word
 if mutant m26 '# BL-399-COMMIT-OPT-LONG' '          if (w == "--no-verify") N = 1'; then
@@ -935,8 +1111,81 @@ if mutant m46 '# BL-399-LEX-RUN' '          i += r0 - 1'; then
   to_allow M46 quiet 'git commit -n -m x'
 else m_fail M46; fi
 if mutant m47 '# BL-399-LEX-UNCLOSED-HEREDOC' '        if (!found) { U = 1; sl = NL + 1; continue }'; then
-  to_allow M47 quiet "(( x = 1 << 2 ))${NL}git commit -n -m x"
+  to_allow M47 quiet "git commit -m \"\$(cat <<EOF${NL}msg${NL}EOF)\" -n"
 else m_fail M47; fi
+# arithmetic: the `<<` that is a shift for certain, the one that may be, and
+# the square brackets
+if mutant m52 '# BL-399-LEX-SHIFT' ''; then
+  to_allow M52 quiet "((1<<EOF))${NL}git commit -n -m x${NL}EOF"
+  to_allow M52b quiet "echo \$((1<<EOF${NL}))${NL}git commit -n -m x${NL}EOF"
+else m_fail M52; fi
+if mutant m53 '# BL-399-LEX-ARITH' '        else if (ch == ")") { if (--dep == 0) return }'; then
+  # never certain: every (( pair is then one in which a << is unread, and R97 is refused
+  to_deny M53 quiet "$NV" "(( x = 1 << 2 ))${NL}git commit -m \"docs: --no-verify\""
+  still   M53b quiet "$NV" "((1<<EOF))${NL}git commit -n -m x${NL}EOF"
+else m_fail M53; fi
+if mutant m54 '# BL-399-LEX-HEREDOC-AMBIGUOUS' ''; then
+  to_allow M54 quiet "echo \$[1<<EOF]${NL}git commit -n -m x${NL}EOF]"
+  to_allow M54b quiet "a[1<<EOF]=x${NL}git commit -n -m x${NL}EOF]=x"
+else m_fail M54; fi
+if mutant m55 '# BL-399-LEX-BRACKET' '        if (0) br[d]++'; then
+  to_allow M55 quiet "a[1<<EOF]=x${NL}git commit -n -m x${NL}EOF]=x"
+  still    M55b quiet "$NV" "((1<<EOF))${NL}git commit -n -m x${NL}EOF"
+else m_fail M55; fi
+# here-documents: the end line as the shell finds it, and when to stop looking
+if mutant m57 '# BL-399-LEX-HEREDOC-GIVEUP' ''; then
+  # still looking after an end line that never came: B is found and stepped
+  # over, the commit is read, and T19 gets the --no-verify reason instead
+  to_deny M57 quiet "$NV" "cat <<A${NL}x${NL}cat <<'B'${NL}it's${NL}B${NL}git commit -n -m x"
+else m_fail M57; fi
+if mutant m58 '# BL-399-LEX-HEREDOC-DOLLAR' ''; then
+  to_allow M58 quiet "cat <<\$'EOF'${NL}x${NL}EOF${NL}git commit -n -m x${NL}\$EOF"
+  to_allow M58b quiet "cat <<\$(x)${NL}body${NL}\$(x)${NL}git commit -n -m x${NL}\$"
+else m_fail M58; fi
+if mutant m59 '# BL-399-LEX-HEREDOC-DQ' ''; then
+  to_allow M59 quiet "cat <<\"\\\$EOF\"${NL}body${NL}\$EOF${NL}git commit -n -m x${NL}\\\$EOF"
+else m_fail M59; fi
+if mutant m60 '# BL-399-LEX-HEREDOC-JOIN' ''; then
+  to_allow M60 quiet "cat <<EOF${NL}EO\\${NL}F${NL}git commit -n -m x${NL}EOF"
+else m_fail M60; fi
+# $'…' escapes, and the text inside backquotes
+if mutant m61 '# BL-399-LEX-ANSI' '          if (ch0 == "\\" && i < L) { markexp(d, 2); tok[d] = tok[d] substr(src, i + 1, 1); i++; continue }'; then
+  to_allow M61 quiet "git commit \$'-\\x6e' -m x"
+  to_allow M61b quiet "git -c \$'core.hooks\\x50ath=/dev/null' commit -m x"
+  still    M61c quiet "$NV" 'git commit -n -m x'
+else m_fail M61; fi
+if mutant m62 '# BL-399-LEX-NUL' ''; then
+  to_allow M62 quiet "git commit \$'--no-\\x76erify\\0' -m x"
+else m_fail M62; fi
+if mutant m78 '# BL-399-LEX-ANSI-OTHER' '      } else { markexp(d, 2); return PH }'; then
+  to_allow M78 quiet "git commit \$'\\-n' -m x"
+  to_allow M78b quiet "git \$'co\\mmit' -n -m x"
+  still    M78c quiet "$NV" "git commit \$'-\\x6e' -m x"
+else m_fail M78; fi
+if mutant m79 '# BL-399-GITWORD-EQUALS' ''; then
+  to_allow M79 quiet '=git commit -n -m x'
+  still    M79b quiet "$NV" 'git commit -n -m x'
+else m_fail M79; fi
+if mutant m63 '# BL-399-LEX-BACKQUOTE-BACKSLASH' '              else if (0) {'; then
+  to_allow M63 quiet '`git commit \\-n -m x`'
+else m_fail M63; fi
+if mutant m64 '# BL-399-LEX-BACKQUOTE-LIVE' '              else if (0) { i--; continue }'; then
+  to_allow M64 quiet 'echo "`git commit \"-n\" -m x`"'
+else m_fail M64; fi
+if mutant m65 '# BL-399-LEX-BACKQUOTE-DQ' ''; then
+  to_allow M65 quiet 'echo `echo "\$(git commit -n -m x)"`'
+else m_fail M65; fi
+if mutant m66 '# BL-399-LEX-BACKQUOTE-NESTED' '              if (0) unread(3)'; then
+  to_allow M66 quiet 'echo `echo \`git commit -n -m x\``'
+else m_fail M66; fi
+if mutant m67 '# BL-399-LEX-BACKQUOTE-QUOTED' ''; then
+  to_allow M67 quiet "\`echo 'a\` ; git commit -n -m x ; \`echo b'\`"
+else m_fail M67; fi
+# a simple ${ } is read whole (the look for its closing brace is bounded, and
+# what is not read to its end is read as text: then its words are commands)
+if mutant m74 '# BL-399-LEX-BRACE' '        w = ""; n = 0; dep = 1; ok = 0'; then
+  to_deny M74 quiet "$NV" 'echo ${HOME:-;git commit -n} >/dev/null; git commit -m x'
+else m_fail M74; fi
 if mutant m42 '# BL-399-LEX-HEREDOC' '      return'; then
   to_allow M42 quiet "git commit -m \"\$(cat <<'EOF'${NL}docs: it's \"odd${NL}EOF${NL})\" -n"
   to_deny  M42b quiet "$NV" "git commit -m \"\$(cat <<'EOF'${NL}docs: explain${NL}git push --no-verify is refused, so is git -c core.hooksPath=/x commit${NL}EOF${NL})\""
