@@ -25782,6 +25782,12 @@ contributor's reproduction shows each. No git hook Solo emits reads the question
 **Decision (Karl, 2026-10-08).** Widen `pa_check` now to every command that creates a commit: `merge`, `pull`
 (unless `--ff-only`), `cherry-pick`, `revert`, `rebase`, `am`, and `commit` behind `-C`/`-c`.
 
+**This branch (`fix/bl399-git-command-classifier`), 2026-12-23 — the `-C`/`-c` part only.** `_is_git_commit` now finds
+`commit` behind git's own options (`# BL-399-COMMIT-WORDS`, `## BL-399:`), so `pa_check` holds `git -C <dir> commit`,
+`git -c k=v commit`, `git --git-dir=<dir> commit` and `GIT commit` as it holds `git commit` (cases W01 to W05 of
+`tests/test-bl399-git-command-classifier.sh`). Still open: `merge`, a merging `pull`, `cherry-pick`, `revert`, `rebase`
+and `am`; and the hold is judged on the session's question file and `.cwd`'s, not on the `-C` target's (`## BL-278:`).
+
 **Not a git-hook fix.** No single git hook sees every one of these before the commit is written (measured on git
 2.54.0 by the review of this entry): before writing, `cherry-pick`, `revert` and `rebase` fire neither `pre-commit`
 nor `commit-msg` (only `prepare-commit-msg`; `rebase` also fires `pre-rebase` before it starts), `am` fires only
@@ -25809,6 +25815,14 @@ and the pending-approval hold (`pa_check` uses the same classifier) all let them
 **Direction.** Accept `(create|new)` and a POST to the pulls endpoint through `gh api`. Not covered by this direction,
 and not decided: a project script that opens the pull request (`bash scripts/<name>.sh`), which a check that sees
 only the outer command cannot see (#485 discusses options).
+
+**This branch (`fix/bl399-git-command-classifier`), 2026-12-23 — `gh pr new` only.** `_is_gh_pr_create` takes `create`
+or `new` in its text rule (`# BL-399-PR-TEXT-RULE`) and in the word reader (`# BL-399-PR-SUBCOMMAND`, `## BL-399:`),
+which also reads `GH` and steps over `-R`/`--repo` before or after `pr` (`gh pr -R o/r create`, `gh -R o/r pr new`).
+The pending-approval hold, the process checklist, the Build Loop step count and the UAT check see either spelling
+(cases G01 to G19 of `tests/test-bl399-git-command-classifier.sh`). Still open, as residuals: a pull request opened through the REST API
+(`gh api repos/<owner>/<repo>/pulls`, or `curl`), which is not built here; a gh alias (`gh alias set`); and a project
+script that opens the pull request.
 
 ## BL-327: the pull-request check allows a pull request for a Build Loop with 0 of 5 steps recorded
 
@@ -30575,6 +30589,169 @@ as `gh pr create` (`## BL-326:`). `## BL-325:` (the accepted `-C`/`-c` widening 
 enforcement. Record the wrapper route as a residual — no command-text check can see inside a script, and git's own
 hooks still run there unless the script passes `--no-verify`. One test case per shape, each with a mutation proof.
 Raise the push arm with the Guardrails repository through its own session (cross-repo rule).
+
+**Fix, this branch (`fix/bl399-git-command-classifier`), 2026-12-23.** `_soif_gitcmd_scan` (`# BL-399-CLASSIFY`) reads
+the command as the shell and git do: one awk pass splits the text into simple commands and words (quotes removed and
+`$'…'` escapes decoded, `$( )` and backticks entered — inside backticks less the backslashes the shell takes off before
+it reads the command —, a `<<` inside `(( ))` or `$(( ))` read as the shift it is, here-document bodies skipped,
+redirections and comments dropped), takes every word that names git or gh in any letter case (and zsh's `=git`),
+steps over the options git takes before its subcommand and reads the subcommand and its arguments. Where bash and zsh
+decode a `$'…'` escape differently — an undefined one such as `\-` keeps its backslash in bash and loses it in zsh —
+the reader takes the character alone, the reading that can spell a flag (`# BL-399-LEX-ANSI-OTHER`). An octal escape
+is one byte to both shells, its value modulo 256, and is read that way (`# BL-399-LEX-ANSI-OCTAL`; round 2 of the
+review, 2026-12-26): `$'\556'` is the letter `n`, `$'\455'` the hyphen and `$'\400'` a NUL (`od` on bash 3.2.57 and
+zsh 5.9). On `87a11311` the value was not reduced, so `git commit $'-\556' -m x`, `git commit $'\455n' -m x`,
+`git push $'\455\455no-verify' origin main` and `git commit $'--no-\x76erify\400' -m x` were allowed, and both shells
+ran each with the hook skipped. `_is_git_commit`, `_is_git_push_force` and `_is_gh_pr_create` keep their old regular
+expression as a first step (`# BL-399-COMMIT-TEXT-RULE`, `# BL-399-FORCE-TEXT-RULE`, `# BL-399-PR-TEXT-RULE`), so
+what matched before still matches, and add the reader's answer (`# BL-399-COMMIT-WORDS`, `# BL-399-FORCE-WORDS`,
+`# BL-399-PR-WORDS`).
+- **Denied now, each with its own reason.** `git commit -n`, alone or in a cluster (`-an`, `-nm "msg"`), `--no-verify`
+  and the shortened spellings git accepts (`--no-verif`, `--no-veri`; `--no-ver` is ambiguous and git rejects it),
+  behind any of git's own options (`# BL-399-COMMIT-NOVERIFY`). `git push --no-verify` in any position, same
+  spellings; `git push -n` is a dry run and is left alone (`# BL-399-PUSH-NOVERIFY`). `core.hooksPath` set for one git
+  command of any kind — `-c`, `--config-env` in both forms, and the environment forms `GIT_CONFIG_KEY_<n>` and
+  `GIT_CONFIG_PARAMETERS` written in front of the command, behind a wrapper option that takes a word
+  (`env -u NAME …`, `nice -n 10 env …`; `# BL-399-CFG-ASSIGN-OPTARG`), exported beside a bare name
+  (`export X GIT_CONFIG_KEY_0=…`; `# BL-399-CFG-ASSIGN-NAME`) or appended with `+=` (`# BL-399-CFG-ENV-APPEND`) —
+  the key matched case-insensitively, decoded when it is written with `$'…'` escapes, and refused when it is hidden
+  in a variable (`# BL-399-HOOKSPATH`). Not when the assignment is run through `eval` (residual 12).
+- **No longer denied.** A commit whose message, or other option value, only names the flag
+  (`git commit -m "--no-verify docs"`). The old arm matched the text anywhere in a commit command; the text rule now
+  leaves out what git reads as a value (`# BL-399-TEXT-NOVERIFY`, `# BL-399-TEXT-DATA-VALUES`,
+  `# BL-399-TEXT-DATA-HEREDOC`), only for a git that is the command of its simple command
+  (`# BL-399-TEXT-DATA-COMMAND-POS`), and holds everywhere else.
+- **The fast path matches its tokens in any letter case** (`# BL-399-FASTPATH-NOCASE`; the caller's setting is put back
+  as found, `# BL-399-FASTPATH-RESTORE-CASE`). On a case-insensitive disk `GIT commit -n` and `GH pr new` run git and
+  gh (measured: git 2.54.0 and gh 2.102.0 on APFS), and the case-sensitive glob allowed them before any arm ran. The
+  predicate line is unchanged, so this keeps WP1a's reason for leaving it alone — that change added no enforcement,
+  this one does. Cost: a command holding a token only in capitals (`echo HIGH`) now reaches the body.
+- **A side effect.** The reader reads all of its input, so the arms it drives survive a multi-line command of 64 KB or
+  more. On `344598c4` such a command, with the trigger on its first line, was allowed by each of the nine deny arms
+  probed (`echo … | grep -q` under `pipefail`, the mechanism of `## BL-238:`); the arms that are a bare `grep -q` —
+  the `SOIF_` assignments, `process-checklist.sh --reset`, `gh repo create --push` — are not fixed here.
+- **Refused, not guessed (round 1 of the review, 2026-12-24; `# BL-399-UNREAD`).** Three kinds of text have two
+  readings, each of which hides a command from the other, so a command that names git or gh and holds one is refused
+  with a reason of its own: a `<<` that may or may not open a here-document (inside a `((` pair that is not certainly
+  arithmetic, while a `[` is open, with a `$` in its end word, after a here-document whose end line never came, or
+  — since round 2 — past the budget for joining body lines that end in a backslash: the Cost bullet below), a
+  NUL escape in a word git or gh reads, and a backquote inside backquotes. The review's fix for the first — mark the
+  text unmodeled and step over nothing — was measured and not taken: with nothing stepped over, an apostrophe in a
+  real here-document body swallows the commit behind it (`((cat <<EOF`, a body `it's`, `EOF`, `) )`, then
+  `git commit -n`: zsh 5.9 commits with the hook skipped, and `807c5fe6` denied it), while stepping over hides the
+  commit behind `a[1<<EOF]=x` (bash). Arithmetic that is certain is read as arithmetic instead (measured:
+  `((cat <<EOF))` is arithmetic to bash 3.2.57, bash 5.2 and zsh 5.9, and the lines after it are commands), so
+  `(( x = 1 << 2 ))` beside a commit whose message names the flag is allowed, where `807c5fe6` refused it.
+- **When the reader does not run** (awk fails). The commit arm keeps the old text rule, and a command whose text —
+  quotes and backslashes taken out — names git and holds `--no-veri`, `hooksPath`, or `commit` with a short-option
+  cluster that has an n in it is refused with that reason (`# BL-399-READER-UNAVAILABLE-CLOSED`). On `807c5fe6`
+  `git commit -n`, `git push --no-verify`, `git -c core.hooksPath=…` and `git -C . commit --no-verify` were allowed
+  in that state.
+- **Cost.** Three paths cost the square of the input or worse on `807c5fe6`, each measured through the hook on this
+  Mac: 8,000 here-documents with no end line (64 KB) took 14.72 s and take 0.30 s (one look for a missing end line,
+  then none: `# BL-399-LEX-HEREDOC-GIVEUP`); 8,000 assignment words in one command (152 KB) took 14.62 s and take
+  0.23 s (`first_other`, once per command); 8,000 unclosed `${` (32 KB) were stopped by a 100 s watchdog and take
+  0.21 s (`# BL-399-LEX-BRACE`). A fourth came in with round 1 of the review and was found by round 2: a
+  here-document line that ends in a backslash is joined to the next, and each join read the joined line again, so
+  one unquoted here-document of 16,000 such lines (160 KB) took 5.80 s on `87a11311` (0.14 s on `807c5fe6`, which
+  did not join) and takes 0.19 s. That cost is this Mac's awk (BWK, version 20200816): in an ubuntu 24.04
+  container, gawk 5.2.1 and mawk 1.3.4 answered the same input inside a second through `87a11311`'s gate. The
+  joining has a budget — 8 MB of joined text read, over the whole command — and past it no line is joined and a
+  command that names git or gh is refused (`# BL-399-LEX-HEREDOC-JOIN`; residual 13). Not bounded: a command of
+  tens of thousands of words or word pieces (residual 15).
+- **Suite.** `tests/test-bl399-git-command-classifier.sh`: real git in a scratch repository is the oracle for each
+  commit, push and hooksPath shape (the hook really skipped, really ran, or git refused the spelling), and 84 mutants
+  of marked lines each flip a named case. The oracle is the bash that runs the suite; the shapes only zsh runs
+  (`$'\-n'`, `=git`) and the ones bash and zsh read differently are text-only cases, each with the measurement
+  beside it. One case has a clock (Z13: the 16,000-line here-document is answered in under 3 s); the three mutants
+  of the join budget flip a verdict or a reason instead, because only BWK awk is slow without the budget, so Z13
+  cannot go red on a runner whose awk is gawk or mawk.
+
+**Residuals, this branch.**
+1. A script that runs git (`bash ./c.sh`): no check of the command text sees inside it; git's own hooks still run
+   there unless the script passes `--no-verify`.
+2. `scripts/hooks/record-claude-commit.sh` keeps its own copy of the old `_is_git_commit`, unchanged here: a commit
+   behind `-C`/`-c` that this check allows is still not written to `.claude/claude-commits.jsonl`.
+3. A word built at run time (`F=-n; git commit $F`, `$(printf -- -n)`, `git commit {-n,-m,x}`, and in zsh
+   `git commit ${:--n}` — measured: it commits with the hook skipped), a command
+   substitution inside an unquoted here-document body, an alias or shell function standing for git, a subcommand
+   alias given with `-c alias.<name>=…`, and shell syntax the reader does not model (a zsh glob qualifier or `=( )`
+   splits the command for it) are not seen.
+4. A commit inside a quoted string another program runs is matched only where the old text rules match it:
+   `bash -c "cd x && git commit -n"` is held as a commit but its `-n` is not seen, and `bash -c "git commit …"` is not
+   matched at all, as before.
+5. `git config core.hooksPath <dir>` (set for good) and a config file named by `GIT_CONFIG_GLOBAL` are not denied; the
+   Guardrails' `enforce-evaluate.sh` refuses the first, with other keys that run code (`core.fsmonitor`, `alias.*`
+   with `!`, …), which this arm does not cover. **Karl's ruling HC2 (2026-12-24):** deny `git config core.hooksPath`
+   here as well, after checking that no flow of this framework asks the agent to run it — its own PR, opened after
+   this one merges.
+6. The conservative direction: `--no-verify` followed by `--verify` is denied although git's last option wins; so is
+   a refspec or pathspec spelled like the flag; and the text rule still denies a commit command that names
+   `--no-verify` outside a value — in a later `echo`, a comment, or a message built by `$(printf …)`.
+7. The Guardrails' own push arm: `git push --no-verify` was reported to that repository's session on 2026-12-23
+   (cross-repo rule; the session was offline, so delivery is queued). Their fix is theirs to make.
+8. The fast path reads the raw text, so a command word split by quotes or a backslash (`g\it commit -n`,
+   `g""it push --no-verify`) holds no token and is allowed before the reader — which does read it — runs, unless the
+   text holds `git` somewhere else (measured: the shell runs git for each). As before this branch. Stripping those
+   characters with a bash builtin is not an option on bash 3.2 (0.11 s for 1 KB of text, measured); one `tr`, run
+   only when the text holds a quote or a backslash, measured 2.1 ms a call. **Karl's ruling QS2 (2026-12-24):** do
+   that — strip quotes and backslashes before the token test — in its own PR, opened after this one merges. It will
+   not reach a command word spelled with `$'…'` escapes (`$'g\x69t' commit -n`: no token even with the quotes gone;
+   the reader decodes it, so it is refused whenever the text holds `git` elsewhere). Until it lands, the comment
+   beside `# BL-370-FASTPATH-ALLOW` and "WHAT S DOES NOT CLAIM" in `tests/test-bl370-gate-fast-path.sh` both say that
+   the fast path and the body disagree on such a command; that PR takes the two sentences back out.
+9. `git -c include.path=<file> commit -m x`, where the file sets `core.hooksPath`: allowed, and git commits with the
+   hook skipped (measured on git 2.54.0). The arm reads the key git is given, not the files a key names; the same
+   holds for `include.path` in a file named by `GIT_CONFIG_GLOBAL` (residual 5).
+10. The dashed program, `$(git --exec-path)/git-commit -n -m x`: git's own subcommand binaries are not the word `git`,
+    so it is no commit to this check — not for the `-n` refusal and not for the pending-approval hold (measured:
+    committed, hook skipped).
+11. **A `${ }` the reader cannot read to its end** — one that holds a quote, a backquote or a `$(`, or runs past 4096
+    characters. It reads the inside of those braces as shell text, which the shell does not, so a `#`, a `<<` or a `)`
+    in there hides what follows. Allowed on `807c5fe6` and still allowed here, and run for real with a receipt hook
+    (committed, hook skipped): `echo ${y:-"a" #} ; git commit -n -m x` on bash 3.2.57 and zsh 5.9;
+    `: ${x:-""<<EOF}`, the commit on the next line, then a line `EOF}` on bash 3.2.57;
+    `echo "$(echo ${y:-"a")} ; git commit -n -m x)"` on zsh 5.9. bash 5.2 was asked the same three with `echo RAN` in
+    place of the commit and ran it each time. Its sibling: bash ends a `${ }` at the first `}` that no inner `${`
+    opened and zsh pairs every `{`; the reader pairs them, so `echo ${x:-{} ; git commit -n -m x #}` is one expansion
+    to it and to zsh, and a commit to bash (measured, bash 3.2.57). Found while verifying round 1 of the review, not
+    in its report. The direction for a fix is to read the braces as a frame of
+    their own (quotes and substitutions inside read by the same reader, `;`, `#`, `<` and `)` plain text there, closed
+    by the first unquoted `}`), and to refuse where bash and zsh end the pair at different places.
+12. An assignment run through `eval` (`eval export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath …; git commit`)
+    is not read as one (measured: committed, hook skipped). `eval` is left out of the wrappers on purpose — it reads
+    its words again, so a value behind it is not plain text — and nothing here reads them that second time.
+13. The conservative direction of the unread arm (`# BL-399-UNREAD`). It refuses a command that names git or gh and
+    holds: a `<<` inside a `((` pair that is not certainly arithmetic (one with a quote, a backslash or a substitution
+    in it, or longer than 2048 characters — `(( n = "$a" << 2 ))`), or while a `[` is open (`echo $[1<<2]`,
+    `a[1<<2]=x`), or with a `$` in its end word; a second here-document after one whose end line is not on a line of
+    its own (bash accepts `EOF)` inside a substitution; one of those is read on as before); a here-document past
+    the join budget — 8 MB of joined text read, which one body line joined from 1,448 lines of 8 characters reaches,
+    or one joined from 458 lines of 80; a NUL escape in a word of the git or gh command; a backquote inside
+    backquotes. None is how a commit is normally written. For all but the second-here-document kind, a shape was
+    run that committed with the hook skipped under one of the two readings (suite cases T15–T17, T20–T23 and Z15
+    are those shapes); that kind is where the reader stops looking, for its cost.
+14. **Karl's ruling AM1 (2026-12-24)** — three findings that are not this entry's, to be filed and fixed together in
+    one small PR after this one merges (recorded here as ruled; not re-measured on this branch): the `--amend` arm
+    ends the hook with an allow, so `git commit --amend … && git push --force` passes; `git push -uf` and
+    `git push origin +main` are not seen as force pushes; and the deny arms that are a bare
+    `echo "$COMMAND" | grep -q` (the `SOIF_` assignments, `process-checklist.sh --reset`, `gh repo create --push`)
+    allow a multi-line command of 64 KB or more (the `## BL-238:` mechanism; the side-effect bullet above).
+15. The reader's cost is not bounded for a command of tens of thousands of words or word pieces. Measured through
+    the hook on this Mac while bounding the join (round 2): `echo` followed by lines of eight characters and a
+    backslash, with no here-document, takes 0.32 s for 16,000 lines (160 KB), 0.91 s for 32,000 and 3.08 s for
+    64,000 (640 KB) on this branch, and within 0.03 s of that on `807c5fe6` and `87a11311`; with a space before
+    each backslash — one word a line, this branch only — 0.42 s, 1.06 s and 3.34 s. One measured part of it: in
+    this Mac's awk (version 20200816) a `substr` of the whole text costs the length of the text, wherever it
+    starts (64,000 of them at growing offsets take 0.20 s on 160 KB and 0.62 s on 640 KB; 0.20 s and 0.60 s at
+    offset 1), and the reader takes one or more for each piece it reads. The rest of the cause is not isolated.
+    An everyday command is far below these sizes.
+16. The wrapper-option table (`# BL-399-CFG-ASSIGN-OPTARG-TABLE`) has 20 rows, and four have a case and a mutant
+    of their own: `env -u`, `env -C`, `sudo -u` and `nice -n` (K35, K42, K43, K38). No case names any of the other
+    16 — `env -P`, `-S`, `-L`, `-U` and `-a`, ten more `sudo` options, `exec -a` — so one of those rows can be
+    deleted unseen, as the `env -C` row could on `87a11311` (the suite stayed at 454 passed, 0 failed, while
+    `env -C . GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=/dev/null git commit -m x`
+    committed with the hook skipped).
 
 ## BL-400: the security model is unwritten — phase approvals and tier state are files the agent writes, and Karl's Decision C2 binds them to records it cannot
 

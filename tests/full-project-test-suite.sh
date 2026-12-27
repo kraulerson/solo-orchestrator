@@ -1054,6 +1054,12 @@ run_child_suite "tests/test-bl361-adopt-framework-pin.sh" \
 run_child_suite "tests/test-bl370-gate-fast-path.sh" \
   "BL-370: the commit gate's fast path allows a token-less Bash call before any classifier, behaves identically to the gate without it over the corpus, and every command-inspecting site carries a predicate token" \
   "BL-370 gate fast path tests FAILED (run tests/test-bl370-gate-fast-path.sh for details)"
+# BL-399 (with the -C/-c half of BL-325 and the gh pr new half of BL-326): the
+# commit check reads a git command as the shell and git do. Real git, in a
+# scratch repository with a local bare origin, is the oracle for each shape.
+run_child_suite "tests/test-bl399-git-command-classifier.sh" \
+  "BL-399: the commit check finds git's subcommand behind its options and in any letter case, refuses commit -n, push --no-verify and core.hooksPath set for one command, holds gh pr new as it holds gh pr create, and no longer refuses a message that only names the flag" \
+  "BL-399 git-command classifier tests FAILED (run tests/test-bl399-git-command-classifier.sh for details)"
 # BL-377 (fix bullet 4, option A): a test-debt baseline censused with an older
 # test-file classifier keeps test files as untested; the upgrade says so, with
 # the re-baseline command, when the classifier it installs differs — never runs it.

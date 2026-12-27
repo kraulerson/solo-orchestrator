@@ -71,7 +71,13 @@
 #       is credited only when every alternative of that group carries one;
 #       and a classifier that stores `$1` in a global and reads it later
 #       through a `case` (the re-review's m10) is credited at its call site —
-#       the pin does not follow the deferred read.
+#       the pin does not follow the deferred read. Nor does it claim, since
+#       `## BL-399:`, that the fast path and the body agree: it credits a
+#       classifier from the regex in its body, and the classifiers now also
+#       answer from the word reader, which removes quotes and backslashes the
+#       predicate's raw-text tokens do not see. `g\it commit -n` holds no
+#       token, is allowed at `# BL-370-FASTPATH-ALLOW`, and is denied by the
+#       same gate with that allow off (measured; `## BL-399:` residual 8).
 #
 # Mutants of the REAL gate (run by hand, recorded on `## BL-370:`): a token
 # dropped from the predicate (the arm's D cases red, S red); the predicate arm
