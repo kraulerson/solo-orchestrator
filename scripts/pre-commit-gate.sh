@@ -962,8 +962,8 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
     function markexp(dd, lvl) { if (wxp[dd] < lvl) wxp[dd] = lvl }
     # What this reader cannot read for certain is not passed as read. X keeps
     # the kind of the first one met: 1 a << that may or may not open a
-    # here-document, 2 a NUL escape in a word git or gh reads, 3 a backquote
-    # inside backquotes.
+    # here-document, or whose end line it cannot find for certain, 2 a NUL
+    # escape in a word git or gh reads, 3 a backquote inside backquotes.
     function unread(kind) { if (X == 0) X = kind; U = 1 }
     function newcmd(dd,   c) {
       c = cur[dd]
@@ -1045,14 +1045,17 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
     # letters bash and zsh both define are that control character (\a is 7
     # ... \r is 13, \e is 27); hexadecimal, octal and \u or \U below 128 are
     # decoded as both decode them (bash 3.2 keeps \u as text, and git rejects
-    # that word). A NUL is PA: bash drops the rest of the quoted text there,
-    # zsh keeps it and the kernel cuts the argument, so no one word is right
-    # (`# BL-399-LEX-NUL`). A code point past 127 is PH: no option, subcommand
-    # or config key holds one. Every other character stands for itself: an
-    # escaped backslash, quote or question mark in both shells, and for the
-    # rest the two disagree — bash keeps the backslash, zsh drops it (measured
-    # on zsh 5.9: \- is a plain -, \m a plain m and \c a plain c) — and the
-    # character alone is the reading that can spell a flag.
+    # that word). An octal escape is one byte, so both keep its value modulo
+    # 256 (od on bash 3.2.57 and zsh 5.9: \556 is \156, the letter n, \455 is
+    # the hyphen and \400 a NUL). A NUL is PA: bash drops the rest of the
+    # quoted text there, zsh keeps it and the kernel cuts the argument, so no
+    # one word is right (`# BL-399-LEX-NUL`). A code point past 127 is PH: no
+    # option, subcommand or config key holds one. Every other character
+    # stands for itself: an escaped backslash, quote or question mark in both
+    # shells, and for the rest the two disagree — bash keeps the backslash,
+    # zsh drops it (measured on zsh 5.9: \- is a plain -, \m a plain m and \c
+    # a plain c) — and the character alone is the reading that can spell a
+    # flag.
     function ansi(   c, v, k, n, nx, h) {
       c = substr(src, i + 1, 1); i++
       v = index("abtnvfr", c)
@@ -1074,6 +1077,7 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
           if (nx !~ /^[0-7]$/) break
           v = v * 8 + nx; i++
         }
+        v = v % 256   # BL-399-LEX-ANSI-OCTAL
       } else return c   # BL-399-LEX-ANSI-OTHER
       if (v == 0) return PA
       if (v < 128) return sprintf("%c", v + 0)
@@ -1163,7 +1167,14 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
     # `EOF)` for one inside a substitution): nothing is stepped over, so what
     # follows is still read as commands. It is also the last one looked for:
     # each look reads to the end of the text (8,000 unclosed ones cost
-    # 14.72 s, measured), so a here-document after it is unread.
+    # 14.72 s, measured), so a here-document after it is unread. The joining
+    # has a budget as well: each join reads the joined line again (one body of
+    # 16,000 lines that each end in a backslash cost 5.80 s, measured). HJ is
+    # the length read that way so far; past 8 MB of it no line is joined, and
+    # the here-document is unread: the reader still looks for a line that
+    # equals the delimiter as it stands, but which line ends the body it can
+    # no longer tell — a line the shell joins may be the end line, or may
+    # take a line that equals the delimiter into the body.
     function heredoc_bodies(   h, k, k0, t, found, sl) {
       if (HN[d] == 0) return   # BL-399-LEX-HEREDOC
       sl = lineof(i) + 1
@@ -1172,7 +1183,7 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
         found = 0
         for (k = sl; k <= NL; k++) {
           t = LN[k]; k0 = k
-          if (!HQ[d, h]) while (k < NL && match(t, /\\+$/) && RLENGTH % 2 == 1) t = substr(t, 1, length(t) - 1) LN[++k]   # BL-399-LEX-HEREDOC-JOIN
+          if (!HQ[d, h]) while (k < NL && match(t, /\\+$/) && RLENGTH % 2 == 1) { if ((HJ += length(t)) > 8388608) { unread(1); break }; t = substr(t, 1, length(t) - 1) LN[++k] }   # BL-399-LEX-HEREDOC-JOIN
           if (HSTRIP[d, h]) sub(/^\t+/, "", t)
           if (t == HD[d, h]) { found = 1; break }
         }
@@ -1336,9 +1347,9 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
       PH = "\001"; PA = "\002"
       LV = "^--(message|file|author|date|cleanup|trailer|reuse-message|reedit-message|fixup|squash|template|pathspec-from-file|unified|inter-hunk-context)"
       # wrapper:option pairs where the option takes the NEXT word (env(1), sudo(8), nice(1), the exec builtin)
-      OPA = " env:-u env:-C env:-P env:-S env:-L env:-U env:-a sudo:-u sudo:-g sudo:-h sudo:-p sudo:-C sudo:-D sudo:-R sudo:-T sudo:-r sudo:-t sudo:-U nice:-n exec:-a "
+      OPA = " env:-u env:-C env:-P env:-S env:-L env:-U env:-a sudo:-u sudo:-g sudo:-h sudo:-p sudo:-C sudo:-D sudo:-R sudo:-T sudo:-r sudo:-t sudo:-U nice:-n exec:-a "   # BL-399-CFG-ASSIGN-OPTARG-TABLE
       C = 0; N = 0; F = 0; V = 0; P = 0; H = 0; D = 0; U = 0; X = 0
-      NW = 0; NC = 0; NFR = 0; NH = 0; DN = 0; lc = 1; HNF = 0; NAR = 0; NBF = 0
+      NW = 0; NC = 0; NFR = 0; NH = 0; DN = 0; lc = 1; HNF = 0; HJ = 0; NAR = 0; NBF = 0
       d = 0; fr[0] = 0; ftype[0] = ""; pd[0] = 0; q[0] = ""; have[0] = 0; tok[0] = ""; wxp[0] = 0; wq[0] = 0
       cur[0] = 0; rd[0] = 0; HN[0] = 0; npf[0] = 0; FCN[0] = 0; AE[0] = 0; ar[0] = 0; br[0] = 0; bq[0] = 0
 
@@ -1561,7 +1572,7 @@ _soif_gitcmd_scan() {   # BL-399-CLASSIFY
       case "$out" in *" D1 "*) _GCS_D=1 ;; esac
       # the kinds of `unread`, in words for the refusal (JSON text: no quote, backslash, dollar or backquote)
       case "$out" in
-        *" X1 "*) _GCS_X=1; _GCS_XWHY="it holds a here-document sign (two less-than signs) that the shell may read as something else, or whose text has no end this check can find: inside double parentheses or square brackets, with an end word written with a dollar sign, or after a here-document whose end line is missing." ;;
+        *" X1 "*) _GCS_X=1; _GCS_XWHY="it holds a here-document sign (two less-than signs) that the shell may read as something else, or whose text has no end this check can find: inside double parentheses or square brackets, with an end word written with a dollar sign, after a here-document whose end line is missing, or with more of its lines ending in a backslash than this check joins." ;;
         *" X2 "*) _GCS_X=1; _GCS_XWHY="a word of the git or gh command, or the command word itself, is written with a NUL escape inside dollar-single-quotes, and shells do not agree on what such a word is." ;;
         *" X3 "*) _GCS_X=1; _GCS_XWHY="it holds a backquote inside backquotes, which this check does not follow." ;;
       esac
@@ -1807,7 +1818,11 @@ fi
 #      hides the commands of the first reading; reading it as commands lets a
 #      quote in it swallow those of the second. Also a `<<` after a
 #      here-document whose end line never came: the reader has stopped
-#      looking by then (`# BL-399-LEX-UNCLOSED-HEREDOC`).
+#      looking by then (`# BL-399-LEX-UNCLOSED-HEREDOC`). And a here-document
+#      with more body lines ending in a backslash than the reader joins: the
+#      shell joins such a line to the next before it looks for the end line,
+#      the joining has a budget, and past it the reader does not know which
+#      line ends the body (`# BL-399-LEX-HEREDOC-JOIN`).
 #   2  a NUL escape in a word git or gh reads (`$'--no-\x76erify\0'`): bash
 #      drops what follows it inside the quotes, zsh keeps it and the kernel
 #      cuts the argument.

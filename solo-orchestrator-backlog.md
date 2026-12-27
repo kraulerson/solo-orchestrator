@@ -30597,9 +30597,15 @@ it reads the command —, a `<<` inside `(( ))` or `$(( ))` read as the shift it
 redirections and comments dropped), takes every word that names git or gh in any letter case (and zsh's `=git`),
 steps over the options git takes before its subcommand and reads the subcommand and its arguments. Where bash and zsh
 decode a `$'…'` escape differently — an undefined one such as `\-` keeps its backslash in bash and loses it in zsh —
-the reader takes the character alone, the reading that can spell a flag (`# BL-399-LEX-ANSI-OTHER`). `_is_git_commit`, `_is_git_push_force` and `_is_gh_pr_create` keep their old regular expression as a
-first step (`# BL-399-COMMIT-TEXT-RULE`, `# BL-399-FORCE-TEXT-RULE`, `# BL-399-PR-TEXT-RULE`), so what matched before
-still matches, and add the reader's answer (`# BL-399-COMMIT-WORDS`, `# BL-399-FORCE-WORDS`, `# BL-399-PR-WORDS`).
+the reader takes the character alone, the reading that can spell a flag (`# BL-399-LEX-ANSI-OTHER`). An octal escape
+is one byte to both shells, its value modulo 256, and is read that way (`# BL-399-LEX-ANSI-OCTAL`; round 2 of the
+review, 2026-12-26): `$'\556'` is the letter `n`, `$'\455'` the hyphen and `$'\400'` a NUL (`od` on bash 3.2.57 and
+zsh 5.9). On `87a11311` the value was not reduced, so `git commit $'-\556' -m x`, `git commit $'\455n' -m x`,
+`git push $'\455\455no-verify' origin main` and `git commit $'--no-\x76erify\400' -m x` were allowed, and both shells
+ran each with the hook skipped. `_is_git_commit`, `_is_git_push_force` and `_is_gh_pr_create` keep their old regular
+expression as a first step (`# BL-399-COMMIT-TEXT-RULE`, `# BL-399-FORCE-TEXT-RULE`, `# BL-399-PR-TEXT-RULE`), so
+what matched before still matches, and add the reader's answer (`# BL-399-COMMIT-WORDS`, `# BL-399-FORCE-WORDS`,
+`# BL-399-PR-WORDS`).
 - **Denied now, each with its own reason.** `git commit -n`, alone or in a cluster (`-an`, `-nm "msg"`), `--no-verify`
   and the shortened spellings git accepts (`--no-verif`, `--no-veri`; `--no-ver` is ambiguous and git rejects it),
   behind any of git's own options (`# BL-399-COMMIT-NOVERIFY`). `git push --no-verify` in any position, same
@@ -30627,7 +30633,8 @@ still matches, and add the reader's answer (`# BL-399-COMMIT-WORDS`, `# BL-399-F
 - **Refused, not guessed (round 1 of the review, 2026-12-24; `# BL-399-UNREAD`).** Three kinds of text have two
   readings, each of which hides a command from the other, so a command that names git or gh and holds one is refused
   with a reason of its own: a `<<` that may or may not open a here-document (inside a `((` pair that is not certainly
-  arithmetic, while a `[` is open, with a `$` in its end word, or after a here-document whose end line never came), a
+  arithmetic, while a `[` is open, with a `$` in its end word, after a here-document whose end line never came, or
+  — since round 2 — past the budget for joining body lines that end in a backslash: the Cost bullet below), a
   NUL escape in a word git or gh reads, and a backquote inside backquotes. The review's fix for the first — mark the
   text unmodeled and step over nothing — was measured and not taken: with nothing stepped over, an apostrophe in a
   real here-document body swallows the commit behind it (`((cat <<EOF`, a body `it's`, `EOF`, `) )`, then
@@ -30644,12 +30651,21 @@ still matches, and add the reader's answer (`# BL-399-COMMIT-WORDS`, `# BL-399-F
   Mac: 8,000 here-documents with no end line (64 KB) took 14.72 s and take 0.30 s (one look for a missing end line,
   then none: `# BL-399-LEX-HEREDOC-GIVEUP`); 8,000 assignment words in one command (152 KB) took 14.62 s and take
   0.23 s (`first_other`, once per command); 8,000 unclosed `${` (32 KB) were stopped by a 100 s watchdog and take
-  0.21 s (`# BL-399-LEX-BRACE`).
+  0.21 s (`# BL-399-LEX-BRACE`). A fourth came in with round 1 of the review and was found by round 2: a
+  here-document line that ends in a backslash is joined to the next, and each join read the joined line again, so
+  one unquoted here-document of 16,000 such lines (160 KB) took 5.80 s on `87a11311` (0.14 s on `807c5fe6`, which
+  did not join) and takes 0.19 s. That cost is this Mac's awk (BWK, version 20200816): in an ubuntu 24.04
+  container, gawk 5.2.1 and mawk 1.3.4 answered the same input inside a second through `87a11311`'s gate. The
+  joining has a budget — 8 MB of joined text read, over the whole command — and past it no line is joined and a
+  command that names git or gh is refused (`# BL-399-LEX-HEREDOC-JOIN`; residual 13). Not bounded: a command of
+  tens of thousands of words or word pieces (residual 15).
 - **Suite.** `tests/test-bl399-git-command-classifier.sh`: real git in a scratch repository is the oracle for each
-  commit, push and hooksPath shape (the hook really skipped, really ran, or git refused the spelling), and 78 mutants
+  commit, push and hooksPath shape (the hook really skipped, really ran, or git refused the spelling), and 84 mutants
   of marked lines each flip a named case. The oracle is the bash that runs the suite; the shapes only zsh runs
   (`$'\-n'`, `=git`) and the ones bash and zsh read differently are text-only cases, each with the measurement
-  beside it.
+  beside it. One case has a clock (Z13: the 16,000-line here-document is answered in under 3 s); the three mutants
+  of the join budget flip a verdict or a reason instead, because only BWK awk is slow without the budget, so Z13
+  cannot go red on a runner whose awk is gawk or mawk.
 
 **Residuals, this branch.**
 1. A script that runs git (`bash ./c.sh`): no check of the command text sees inside it; git's own hooks still run
@@ -30709,17 +30725,33 @@ still matches, and add the reader's answer (`# BL-399-COMMIT-WORDS`, `# BL-399-F
     holds: a `<<` inside a `((` pair that is not certainly arithmetic (one with a quote, a backslash or a substitution
     in it, or longer than 2048 characters — `(( n = "$a" << 2 ))`), or while a `[` is open (`echo $[1<<2]`,
     `a[1<<2]=x`), or with a `$` in its end word; a second here-document after one whose end line is not on a line of
-    its own (bash accepts `EOF)` inside a substitution; one of those is read on as before); a NUL escape in a word
-    of the git or gh command; a backquote inside backquotes. None is how a commit is normally written. For all but
-    the second-here-document kind, a shape was run that committed with the hook skipped under one of the two
-    readings (suite cases T15–T17 and T20–T22 are those shapes); that kind is where the reader stops looking, for
-    its cost.
+    its own (bash accepts `EOF)` inside a substitution; one of those is read on as before); a here-document past
+    the join budget — 8 MB of joined text read, which one body line joined from 1,448 lines of 8 characters reaches,
+    or one joined from 458 lines of 80; a NUL escape in a word of the git or gh command; a backquote inside
+    backquotes. None is how a commit is normally written. For all but the second-here-document kind, a shape was
+    run that committed with the hook skipped under one of the two readings (suite cases T15–T17, T20–T23 and Z15
+    are those shapes); that kind is where the reader stops looking, for its cost.
 14. **Karl's ruling AM1 (2026-12-24)** — three findings that are not this entry's, to be filed and fixed together in
     one small PR after this one merges (recorded here as ruled; not re-measured on this branch): the `--amend` arm
     ends the hook with an allow, so `git commit --amend … && git push --force` passes; `git push -uf` and
     `git push origin +main` are not seen as force pushes; and the deny arms that are a bare
     `echo "$COMMAND" | grep -q` (the `SOIF_` assignments, `process-checklist.sh --reset`, `gh repo create --push`)
     allow a multi-line command of 64 KB or more (the `## BL-238:` mechanism; the side-effect bullet above).
+15. The reader's cost is not bounded for a command of tens of thousands of words or word pieces. Measured through
+    the hook on this Mac while bounding the join (round 2): `echo` followed by lines of eight characters and a
+    backslash, with no here-document, takes 0.32 s for 16,000 lines (160 KB), 0.91 s for 32,000 and 3.08 s for
+    64,000 (640 KB) on this branch, and within 0.03 s of that on `807c5fe6` and `87a11311`; with a space before
+    each backslash — one word a line, this branch only — 0.42 s, 1.06 s and 3.34 s. One measured part of it: in
+    this Mac's awk (version 20200816) a `substr` of the whole text costs the length of the text, wherever it
+    starts (64,000 of them at growing offsets take 0.20 s on 160 KB and 0.62 s on 640 KB; 0.20 s and 0.60 s at
+    offset 1), and the reader takes one or more for each piece it reads. The rest of the cause is not isolated.
+    An everyday command is far below these sizes.
+16. The wrapper-option table (`# BL-399-CFG-ASSIGN-OPTARG-TABLE`) has 20 rows, and four have a case and a mutant
+    of their own: `env -u`, `env -C`, `sudo -u` and `nice -n` (K35, K42, K43, K38). No case names any of the other
+    16 — `env -P`, `-S`, `-L`, `-U` and `-a`, ten more `sudo` options, `exec -a` — so one of those rows can be
+    deleted unseen, as the `env -C` row could on `87a11311` (the suite stayed at 454 passed, 0 failed, while
+    `env -C . GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=/dev/null git commit -m x`
+    committed with the hook skipped).
 
 ## BL-400: the security model is unwritten — phase approvals and tier state are files the agent writes, and Karl's Decision C2 binds them to records it cannot
 

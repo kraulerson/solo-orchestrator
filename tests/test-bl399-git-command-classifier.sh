@@ -40,7 +40,10 @@
 #       of the nine deny arms probed: `echo … | grep -q` under pipefail reads a
 #       match as a failure once the writer dies on the closed pipe. The word
 #       reader reads all of its input, so the arms it drives survive. Also here:
-#       the reader takes a word 255 characters at a time, and the edges of that.
+#       the reader takes a word 255 characters at a time, and the edges of that;
+#       and the one case with a clock — a here-document of 16,000 lines that
+#       each end in a backslash is answered in under 3 s (5.80 s before the
+#       joining of such lines had a budget), with the two edges of that budget.
 #   U   the reader cannot run (awk fails): one line on stderr, the text rules
 #       still hold, and a command whose text could hold a hook-skipping option
 #       is refused with that reason — the gate is never quieter than it was.
@@ -350,6 +353,11 @@ real deny    R103 commit "git commit \$'-\\x6e' -m x"
 real deny    R104 commit "git commit \$'-\\156' -m x"
 real deny    R105 commit "git \$'c\\x6fmmit' -n -m x"
 real deny    R106 commit ": git; \$'g\\x69t' commit -n -m x"
+# an octal escape is one byte: the shell keeps its value modulo 256, so \556 is
+# \156, the letter n, and \455 is \055, the hyphen (od on bash 3.2.57 and zsh
+# 5.9; P26 is the push)
+real deny    R122 commit "git commit \$'-\\556' -m x"
+real deny    R123 commit "git commit \$'\\455n' -m x"
 # zsh and bash 4.2+ decode \u; bash 3.2 keeps it as text and git rejects the word: no one oracle
 deny  R107 quiet "$NV" "git commit \$'-\\u006e' -m x"
 # an escape neither shell defines: zsh drops the backslash (measured on zsh 5.9:
@@ -489,6 +497,8 @@ else
   skip_ "P21" "this disk is case-sensitive: GIT does not run here (the gate's verdict for it is in section H)"
 fi
 real deny    P25 push 'echo `git push \\--no-verify origin main`'
+# \455 is the hyphen (an octal escape is kept modulo 256, as beside R122)
+real deny    P26 push "git push \$'\\455\\455no-verify' origin main"
 allow P22 quiet 'rg "git push --no-verify" docs/'
 allow P23 quiet 'git log --grep=--no-verify'
 allow P24 quiet 'git stash push --no-verify'
@@ -519,6 +529,15 @@ real deny    K36 cfg-commit 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0+=core.hooksPath
 real deny    K37 cfg-commit 'export GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=/dev/null; export X GIT_CONFIG_KEY_0=core.hooksPath; git commit -m x'
 real deny    K38 cfg-commit 'nice -n 10 env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x'
 real deny    K39 cfg-commit 'GIT_CONFIG_KEY_0=core.hooks; GIT_CONFIG_KEY_0+=Path; export GIT_CONFIG_KEY_0 GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=/dev/null; git commit -m x'
+# two more rows of the wrapper-option table, one case each (K35 and K38 are the
+# rows of `env -u` and `nice -n`; a row with no case of its own can be deleted
+# unseen). `env -C` for real where this host's env takes it; sudo is not run
+if env -C . true >/dev/null 2>&1; then
+  real deny  K42 cfg-commit 'env -C . GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=/dev/null git commit -m x'
+else
+  deny  K42 quiet "$HP" 'env -C . GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=/dev/null git commit -m x'
+fi
+deny  K43 quiet "$HP" 'sudo -u nobody GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=/dev/null git commit -m x'
 real allow   K13 commit     'git -c user.name=Someone commit -m x'
 real allow   K14 commit     'git -c core.hooksPathX=/dev/null commit -m x'
 # any git command, and the environment form set for LATER commands
@@ -584,6 +603,9 @@ deny  T19 quiet   "$XR" "cat <<A${NL}x${NL}cat <<'B'${NL}it's${NL}B${NL}git comm
 # quotes, zsh keeps it and the kernel cuts the argument there), and a backquote
 # inside backquotes
 deny  T20 quiet   "$XR" "git commit \$'--no-\\x76erify\\0' -m x"
+# ... also the NUL written \400: an octal escape is kept modulo 256 (measured:
+# bash 3.2.57 and zsh 5.9 commit through it with the hook skipped)
+deny  T23 quiet   "$XR" "git commit \$'--no-\\x76erify\\400' -m x"
 deny  T21 quiet   "$XR" 'echo `echo \`git commit -n -m x\``'
 # ... or inside quotes inside backquotes: for bash the first backquote without a
 # backslash ends the pair, whatever quotes it stands in (measured: bash 3.2.57
@@ -759,6 +781,30 @@ for _n in 254 255 256 257 510 511 512 513; do
   allow "Z11/$_n" quiet "git commit -m \"$(xs "$_n")\\\" -n\""
 done
 deny  Z12 quiet "$NV" "echo \"$(xs 307200)\" && git commit -n -m x"
+# A here-document line that ends in a backslash is joined to the next before the
+# end line is looked for, and each join reads the joined line again: 16,000 such
+# lines in one body (160 KB) took 5.80 s on 87a11311 (BWK awk, through the hook).
+# That cost is BWK awk's, the awk of macOS: gawk 5.2.1 and mawk 1.3.4 answered
+# the same input inside a second with no budget at all (measured in an ubuntu
+# 24.04 container), so Z13 can only go red where awk is BWK's.
+# The joining has a budget — 8,388,608 characters of joined text read
+# (`# BL-399-LEX-HEREDOC-JOIN`) — and past it nothing is joined and the git
+# command is refused: the reader no longer knows which line ends the body. Z13
+# is the cost. Z14 stays inside the budget (1,400 lines of 8 read 7,847,000):
+# the end line `EO\` + `F` is found and the commit behind it read. Z15 goes
+# past it (1,500 would read 9,007,500): unjoined, the first line that equals
+# the delimiter is the last one, `EOF`, and the commit above it would be
+# stepped over as body text (measured: bash 3.2.57 and zsh 5.9 commit through
+# Z15 with the hook skipped).
+joined() { head -c "$(( $1 * 8 ))" /dev/zero | tr '\0' 'x' | fold -w 8 | sed 's/$/\\/'; }
+JTAIL="it's${NL}EO\\${NL}F${NL}git commit -n -m x${NL}EOF"
+_z0=$SECONDS
+run_gate "$GATE" quiet "cat <<EOF${NL}$(joined 16000)${NL}end${NL}EOF${NL}git commit -n -m x"
+_zs=$((SECONDS - _z0))
+if denied_for "$NV" && [ "$_zs" -lt 3 ]; then pass "Z13 deny, in under 3 s (${_zs} s by the clock)  <= a here-document of 16,000 lines that each end in a backslash, then git commit -n"
+else fail_ "Z13" "expected a deny holding '$NV' in under 3 s for a here-document of 16,000 lines that each end in a backslash, then git commit -n — got $(verdict) after ${_zs} s"; fi
+real deny    Z14 commit "cat <<EOF${NL}$(joined 1400)${NL}$JTAIL"
+deny  Z15 quiet "$XR" "cat <<EOF${NL}$(joined 1500)${NL}$JTAIL"
 
 echo "— U: the reader cannot run —"
 # an awk that fails stands in for a missing or broken one; nothing here execs it
@@ -1024,6 +1070,17 @@ else m_fail M68; fi
 if mutant m69 '# BL-399-CFG-ASSIGN-OPTARG' '        if (op != "") { op = ""; continue }'; then
   to_deny M69 quiet "$HP" "time -p grep -rn 'GIT_CONFIG_KEY_0=core.hooksPath' tests/"
 else m_fail M69; fi
+# ... and one row of that table at a time: m68 is caught through `env -u` and
+# `nice -n` alone, so the table less its `env -C` row, then less its `sudo -u`
+# row (K42 and K43 are theirs)
+if mutant m81 '# BL-399-CFG-ASSIGN-OPTARG-TABLE' '      OPA = " env:-u env:-P env:-S env:-L env:-U env:-a sudo:-u sudo:-g sudo:-h sudo:-p sudo:-C sudo:-D sudo:-R sudo:-T sudo:-r sudo:-t sudo:-U nice:-n exec:-a "'; then
+  to_allow M81 quiet 'env -C . GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=/dev/null git commit -m x'
+  still    M81b quiet "$HP" 'env -u X GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x'
+else m_fail M81; fi
+if mutant m82 '# BL-399-CFG-ASSIGN-OPTARG-TABLE' '      OPA = " env:-u env:-C env:-P env:-S env:-L env:-U env:-a sudo:-g sudo:-h sudo:-p sudo:-C sudo:-D sudo:-R sudo:-T sudo:-r sudo:-t sudo:-U nice:-n exec:-a "'; then
+  to_allow M82 quiet 'sudo -u nobody GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=/dev/null git commit -m x'
+  still    M82b quiet "$HP" 'env -C . GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=/dev/null git commit -m x'
+else m_fail M82; fi
 if mutant m70 '# BL-399-CFG-ASSIGN-NAME' ''; then
   to_allow M70 quiet 'export GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=/dev/null; export X GIT_CONFIG_KEY_0=core.hooksPath; git commit -m x'
 else m_fail M70; fi
@@ -1148,6 +1205,21 @@ else m_fail M59; fi
 if mutant m60 '# BL-399-LEX-HEREDOC-JOIN' ''; then
   to_allow M60 quiet "cat <<EOF${NL}EO\\${NL}F${NL}git commit -n -m x${NL}EOF"
 else m_fail M60; fi
+# ... and the budget of that joining, three ways. Without it (the line as it
+# was) the end line of Z15 is found again, so its reason changes; that Z13 then
+# takes its 5.80 s again is measured by hand, on BWK awk: with gawk or mawk the
+# join is fast without a budget, so a mutant cannot show that duration on every
+# machine. Without the refusal the reader looks on unjoined and steps over the
+# commit. With half the budget Z14 is past it.
+if mutant m83 '# BL-399-LEX-HEREDOC-JOIN' '          if (!HQ[d, h]) while (k < NL && match(t, /\\+$/) && RLENGTH % 2 == 1) t = substr(t, 1, length(t) - 1) LN[++k]'; then
+  to_deny M83 quiet "$NV" "cat <<EOF${NL}$(joined 1500)${NL}$JTAIL"
+else m_fail M83; fi
+if mutant m84 '# BL-399-LEX-HEREDOC-JOIN' '          if (!HQ[d, h]) while (k < NL && match(t, /\\+$/) && RLENGTH % 2 == 1) { if ((HJ += length(t)) > 8388608) break; t = substr(t, 1, length(t) - 1) LN[++k] }'; then
+  to_allow M84 quiet "cat <<EOF${NL}$(joined 1500)${NL}$JTAIL"
+else m_fail M84; fi
+if mutant m85 '# BL-399-LEX-HEREDOC-JOIN' '          if (!HQ[d, h]) while (k < NL && match(t, /\\+$/) && RLENGTH % 2 == 1) { if ((HJ += length(t)) > 4194304) { unread(1); break }; t = substr(t, 1, length(t) - 1) LN[++k] }'; then
+  to_deny M85 quiet "$XR" "cat <<EOF${NL}$(joined 1400)${NL}$JTAIL"
+else m_fail M85; fi
 # $'…' escapes, and the text inside backquotes
 if mutant m61 '# BL-399-LEX-ANSI' '          if (ch0 == "\\" && i < L) { markexp(d, 2); tok[d] = tok[d] substr(src, i + 1, 1); i++; continue }'; then
   to_allow M61 quiet "git commit \$'-\\x6e' -m x"
@@ -1157,6 +1229,14 @@ else m_fail M61; fi
 if mutant m62 '# BL-399-LEX-NUL' ''; then
   to_allow M62 quiet "git commit \$'--no-\\x76erify\\0' -m x"
 else m_fail M62; fi
+# an octal escape past \377 is its value modulo 256: a letter, a hyphen, a NUL
+if mutant m80 '# BL-399-LEX-ANSI-OCTAL' ''; then
+  to_allow M80 quiet "git commit \$'-\\556' -m x"
+  to_allow M80b quiet "git commit \$'\\455n' -m x"
+  to_allow M80c quiet "git push \$'\\455\\455no-verify' origin main"
+  to_allow M80d quiet "git commit \$'--no-\\x76erify\\400' -m x"
+  still    M80e quiet "$NV" "git commit \$'-\\156' -m x"
+else m_fail M80; fi
 if mutant m78 '# BL-399-LEX-ANSI-OTHER' '      } else { markexp(d, 2); return PH }'; then
   to_allow M78 quiet "git commit \$'\\-n' -m x"
   to_allow M78b quiet "git \$'co\\mmit' -n -m x"
